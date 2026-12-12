@@ -1,8 +1,12 @@
 ![RadixKit — Integer sorting and selection](assets/radixkit-social.png)
 
-Header-only C++20 sorting and selection for **32-bit and 64-bit unsigned and signed
-integers, `float` and `double`**, and records with payloads. [MIT licensed](LICENSE); the library depends only on
-the C++ standard library.
+[![CI](https://github.com/morishuz/RadixKit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/morishuz/RadixKit/actions/workflows/ci.yml)
+
+A header-only C++20 library for radix sorting, stable sorting and selection
+(nth element, partial sort, top-k) on **32- and 64-bit integer and floating-point
+keys** (`uint32_t`, `uint64_t`, `int32_t`, `int64_t`, `float`, `double`), in
+ascending or descending order, and on records with payloads.
+[MIT licensed](LICENSE); the library depends only on the C++ standard library.
 
 ```cpp
 #include <radixkit/radixkit.hpp>
@@ -70,7 +74,9 @@ Each timing is the median of three per-seed medians, with nine measured repetiti
 per seed. Required allocations are included; input copying and correctness checks
 are excluded. All outputs were validated.
 
-These results cover one machine and one input distribution. RadixKit requires up
+These results cover one machine, one input distribution and unsigned ascending
+keys only; signed, floating-point, descending and stable sorting are not yet
+benchmarked. RadixKit requires up
 to O(N) temporary storage. Performance varies with input size and distribution;
 `std::sort` remains faster on some ordered and duplicate-heavy inputs. See
 [full results and reproduction details](docs/benchmarks/m1-2026-09-13-record-copy/README.md)
@@ -102,11 +108,12 @@ Optional benchmarks compare full sorting with `std::sort`, `ska_sort` and
 See [benchmark instructions](docs/BENCHMARKING.md), [correctness testing](docs/CORRECTNESS.md),
 [architecture](docs/ARCHITECTURE.md) and the [release audit](docs/PUBLIC_RELEASE_AUDIT.md).
 
-Executed validation currently focuses on Apple M1/Apple Clang. Other platforms,
-small-stack workers and multi-billion-element inputs are not yet validated.
-Caller-owned scratch and `partial_sort_copy` are future work. The timings above
-cover unsigned keys only; signed, floating-point, descending and stable sorting
-are not yet benchmarked.
+[CI](.github/workflows/ci.yml) builds and runs the full test suite, including
+stress tests, on Linux x86-64 with GCC and Clang, in Release and ASan/UBSan
+configurations, for every push to main and every pull request. Benchmarks were
+run on Apple M1 with Apple Clang. Windows/MSVC, small-stack workers and
+multi-billion-element inputs are not yet validated. Caller-owned scratch and
+`partial_sort_copy` are future work; see the [roadmap](docs/ROADMAP.md).
 
 `python3 scripts/package_release.py` builds a reproducible source archive.
 The optional benchmark's vendored ska_sort retains its

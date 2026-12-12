@@ -3,6 +3,13 @@
 This audit covers the lean RadixKit 0.1.0 source snapshot prepared on 2026-09-13.
 It does not publish a repository or change repository visibility.
 
+> This is a historical record of 0.1.0. Since then, RadixKit has added signed,
+> floating-point and descending keys and stable sorting, and Linux x86-64 CI with
+> GCC and Clang (see the [changelog](../CHANGELOG.md)). Statements below about
+> instability, uint keys and unvalidated GCC/x86 describe the 0.1.0 snapshot;
+> current contracts are in [API](API.md) and current validation scope is in
+> [correctness validation](CORRECTNESS.md).
+
 ## Release scope
 
 The tree contains the library, examples, correctness/stress tests, current

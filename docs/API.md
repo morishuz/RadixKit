@@ -65,7 +65,7 @@ path. `sort_policy` does not apply to stable sorting.
 
 ## Boundaries
 
-- Empty input is valid for `sort`; other operations accept only position/count 0.
+- Empty input is valid for `sort` and `stable_sort`; other operations accept only position/count 0.
 - `nth == size()` is a no-op, matching `std::nth_element` with `nth == end()`.
 - `partial_sort(values, 0)` is a no-op; `k == size()` sorts the entire input.
 - `top_k` with `k == 0` or `k == size()` is a no-op.
