@@ -21,14 +21,14 @@ std::vector<std::uint64_t> make_keys(std::size_t n,unsigned bits,bool one_bucket
 }
 void check_keys(const std::vector<std::uint64_t>& input,bool direct) {
     auto expected=input;std::sort(expected.begin(),expected.end());auto v=input;
-    if(direct)radixkit::detail::wide::partitioned_radix64_sort<10,9,1>(std::span(v),radixkit::detail::wide::identity_key64{});
+    if(direct)radixkit::detail::partitioned_radix64_sort(std::span(v),radixkit::detail::identity_key64{});
     else radixkit::sort(std::span(v),radixkit::sort_policy::adaptive);
     if(v!=expected)throw std::runtime_error("key partition boundary mismatch");
 }
 void check_records(const std::vector<std::uint64_t>& input) {
     std::vector<radixkit::key_value64> records(input.size());
     for(std::size_t i=0;i<input.size();++i)records[i]={input[i],i};
-    radixkit::detail::wide::partitioned_radix64_sort<10,9,1>(std::span(records),[](const auto& r){return r.key;});
+    radixkit::detail::partitioned_radix64_sort(std::span(records),[](const auto& r){return r.key;});
     auto expected=input;std::sort(expected.begin(),expected.end());
     std::vector<bool> seen(input.size());
     for(std::size_t i=0;i<records.size();++i) {

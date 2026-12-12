@@ -85,12 +85,12 @@ template<class T> std::size_t tests() {
         if(bits<=16) {
             // Counter acceptance must agree with an independent sorted oracle.
             v=input;
-            if(!radixkit::detail::adaptive_keys::try_histogram(std::span(v),input[0],mask) || v!=expected)
+            if(!radixkit::detail::try_histogram(std::span(v),input[0],mask) || v!=expected)
                 throw std::runtime_error("adaptive histogram acceptance failure");
             ++checks;
             for(std::size_t index:{std::size_t(0),std::size_t(255),std::size_t(256),std::size_t(257),n-2,n-1}) {
                 v=input;v[index]^=T(1)<<pos[bits];const auto before=v;
-                if(radixkit::detail::adaptive_keys::try_histogram(std::span(v),input[1],mask) || v!=before)
+                if(radixkit::detail::try_histogram(std::span(v),input[1],mask) || v!=before)
                     throw std::runtime_error("adaptive histogram rejection mutated input");
                 ++checks;
             }
@@ -102,7 +102,7 @@ template<class T> std::size_t tests() {
         std::swap(input[511],input[512]);input[10000]=0;
         if(late_outlier)input[input.size()-2]=std::numeric_limits<T>::max();
         auto repaired=input;
-        if(radixkit::detail::wide::bounded_order_repair(std::span(repaired),[](T x){return x;}) || repaired==input)
+        if(radixkit::detail::bounded_order_repair(std::span(repaired),[](T x){return x;}) || repaired==input)
             throw std::runtime_error("repair fallback test did not exercise mutation");
         auto expected=input;std::sort(expected.begin(),expected.end());run(input,1);
         if(input!=expected)throw std::runtime_error("partially repaired input lost values");
@@ -115,7 +115,7 @@ template<class T> std::size_t tests() {
         std::mt19937_64 rng(1298);std::vector<T> v(n);
         for(auto&x:v)x=(T(rng())&mask)|~mask;
         auto expected=v;std::sort(expected.begin(),expected.end());
-        if(!radixkit::detail::adaptive_keys::try_histogram(std::span(v),v[0],mask) || v!=expected)
+        if(!radixkit::detail::try_histogram(std::span(v),v[0],mask) || v!=expected)
             throw std::runtime_error("MSB histogram enumeration failed");
         ++checks;
     }
@@ -138,7 +138,7 @@ template<class T> std::size_t tests() {
             std::vector<T> v(n);
             for(std::size_t i=0;i<n;++i)v[i]=T((i*71)%256);
             v[index]=std::numeric_limits<T>::max();const auto before=v;
-            if(radixkit::detail::adaptive_keys::try_histogram(std::span(v),T(0),T(255)) || v!=before)
+            if(radixkit::detail::try_histogram(std::span(v),T(0),T(255)) || v!=before)
                 throw std::runtime_error("small/large rejection mutated input");
             run(v,1);auto expected=before;std::sort(expected.begin(),expected.end());
             if(v!=expected)throw std::runtime_error("outlier fallback failure");
@@ -159,8 +159,8 @@ template<class T> std::size_t tests() {
                 if(descending)std::sort(expected.begin(),expected.end(),std::greater<>{});
                 else std::sort(expected.begin(),expected.end());
                 const bool accepted=descending?
-                    radixkit::detail::adaptive_keys::check_and_repair<true>(std::span(v)):
-                    radixkit::detail::adaptive_keys::check_and_repair<false>(std::span(v));
+                    radixkit::detail::check_and_repair<true>(std::span(v)):
+                    radixkit::detail::check_and_repair<false>(std::span(v));
                 if(accepted && v!=expected)throw std::runtime_error("repair escaped checked boundary");
                 if(accepted!=(distance<64))throw std::runtime_error("repair budget not respected");
                 run(v,1);std::sort(expected.begin(),expected.end());

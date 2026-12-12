@@ -201,8 +201,8 @@ template<class T> void one(std::uint64_t index) {
         for(bool descending:{false,true}) {
             auto repaired=input;
             const bool accepted=descending?
-                radixkit::detail::adaptive_keys::check_and_repair<true>(std::span(repaired)):
-                radixkit::detail::adaptive_keys::check_and_repair<false>(std::span(repaired));
+                radixkit::detail::check_and_repair<true>(std::span(repaired)):
+                radixkit::detail::check_and_repair<false>(std::span(repaired));
             auto expected=input;
             if(descending)std::sort(expected.begin(),expected.end(),std::greater<>{});
             else std::sort(expected.begin(),expected.end());

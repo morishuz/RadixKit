@@ -1,7 +1,27 @@
 # Changelog
 
-## Unreleased
+## Unreleased (0.2.0)
 
+Breaking changes:
+
+- Removed the 0.1.0 compatibility headers `sort64.hpp` and `topk.hpp` and the
+  `topk(span<uint32_t>, k)` function; use `top_k`.
+- `sort_order.hpp`, `sort_policy.hpp` and `key_value.hpp` are merged into
+  `types.hpp` (also included by `sort.hpp` and `radixkit.hpp`).
+- `sort` is a single template over contiguous ranges instead of twelve concrete
+  `std::span` overloads, so `&radixkit::sort` no longer names a function.
+
+Improvements:
+
+- `sort_by_key`, `stable_sort_by_key`, `nth_element_by_key`,
+  `partial_sort_by_key` and `top_k_by_key` now accept `std::vector`,
+  `std::array` and C arrays directly, without wrapping them in `std::span`.
+- `RADIXKIT_VERSION_MAJOR/MINOR/PATCH` and `RADIXKIT_VERSION` macros; CMake reads
+  the project version from them.
+- Internal headers reduced from 15 files in five namespaces to 5 files in
+  `radixkit::detail`; unused research parameters (alternative digit widths,
+  lane counts, hash variants) removed. Kernels and thresholds are unchanged.
+- `clang-format` check in CI for library headers.
 - `int32_t`, `int64_t`, `float` and `double` keys for every operation, plain and
   through `_by_key` extractors, via order-preserving encodings onto the unsigned
   kernels. Floats order `-0.0` before `+0.0` and all NaNs after `+infinity`.

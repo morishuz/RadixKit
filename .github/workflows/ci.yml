@@ -74,6 +74,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Check formatting of library headers
+        run: clang-format-18 --dry-run --Werror include/radixkit/*.hpp include/radixkit/detail/*.hpp examples/*.cpp
       - name: Check install and add_subdirectory consumers
         run: python3 scripts/check_package.py
       - name: Audit release tree

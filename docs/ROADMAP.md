@@ -7,7 +7,6 @@ order-preserving bit transforms onto the existing unsigned kernels.
 `stable_sort` and `stable_sort_by_key` reuse the stable LSD kernel. MIT licensing,
 packaging, reproducible correctness tests and Linux x86-64 CI (GCC and Clang,
 Release and ASan/UBSan) are in place. See [API](API.md).
-The legacy uint32 `topk` entry point is preserved.
 
 Next priorities:
 

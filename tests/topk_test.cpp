@@ -2,7 +2,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <radixkit/topk.hpp>
+#include <radixkit/selection.hpp>
+#include <span>
+#include <stdexcept>
 #include <iostream>
 #include <random>
 #include <vector>
@@ -20,7 +22,7 @@ int main() {
             auto reference = input;
             std::sort(reference.begin(), reference.end(), std::greater<>{});
             for (std::size_t k = 0; k <= n; ++k) {
-                for (auto fn : {radixkit::topk}) {
+                for (auto fn : {+[](std::span<std::uint32_t> v, std::size_t k) { radixkit::top_k(v, k); }}) {
                     auto actual = input;
                     fn(actual, k);
                     if ((k == 0 || k == n) && actual != input) return 1;
@@ -35,7 +37,7 @@ int main() {
             }
         }
     }
-    for (auto fn : {radixkit::topk}) {
+    for (auto fn : {+[](std::span<std::uint32_t> v, std::size_t k) { radixkit::top_k(v, k); }}) {
         for (auto input : {std::vector<std::uint32_t>{}, std::vector<std::uint32_t>{3, 1, 2}}) {
             const auto before = input;
             try { fn(input, input.size() + 1); return 1; } catch (const std::out_of_range&) {}

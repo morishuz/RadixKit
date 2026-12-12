@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parents[1]
 work = root / 'build-stress-mutants'
 logs = work / 'logs'
 logs.mkdir(parents=True, exist_ok=True)
-source = (root / 'include/radixkit/detail/adaptive_keys.hpp').read_text()
+source = (root / 'include/radixkit/detail/adaptive.hpp').read_text()
 mutations = {
     'missing_mask_check': (
         'if (!valid_domain(values, first, mask)) return false;',
@@ -31,7 +31,7 @@ for name, (before, after) in mutations.items():
     directory = work / name
     headers = directory / 'include/radixkit'
     shutil.copytree(root / 'include/radixkit', headers, dirs_exist_ok=True)
-    (headers / 'detail/adaptive_keys.hpp').write_text(source.replace(before, after))
+    (headers / 'detail/adaptive.hpp').write_text(source.replace(before, after))
     binary = directory / 'runner'
     subprocess.run(shlex.split(os.environ.get('CXX', 'c++')) + [
         '-std=c++20', '-O1', f'-I{directory / "include"}',

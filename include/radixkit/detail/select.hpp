@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 fast32 contributors
 #pragma once
+#include "dispatch.hpp"
+#include <cassert>
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <span>
 #include <type_traits>
 
 namespace radixkit::detail {
+
 // MSD radix selection: only recurse into the bucket containing the requested
 // zero-based rank. Entire records move together. Earlier digits already agree
 // inside that bucket, so unsigned byte order determines the remaining order.
@@ -46,9 +47,9 @@ bool select_near_end(std::span<Record> values, std::size_t rank, Key& key) {
     if (count <= 1 || count > 64 || count > values.size() / 1024) return false;
     auto less = [&](const Record& a, const Record& b) { return key(a) < key(b); };
     return rank < values.size() / 2
-        ? select_heap_end(values.begin(), values.end(), count, less)
-        : select_heap_end(values.rbegin(), values.rend(), count,
-            [&](const Record& a, const Record& b) { return less(b, a); });
+               ? select_heap_end(values.begin(), values.end(), count, less)
+               : select_heap_end(values.rbegin(), values.rend(), count,
+                                 [&](const Record& a, const Record& b) { return less(b, a); });
 }
 
 template<selection_mode Mode, class Record, class Key>
@@ -61,8 +62,10 @@ void radix_select(std::span<Record> values, std::size_t rank, Key key) {
     assert(values.empty() || rank < values.size());
     if (values.size() < 2) return;
     auto less = [&](const Record& a, const Record& b) {
-        if constexpr (largest) return key(a) > key(b);
-        else return key(a) < key(b);
+        if constexpr (largest)
+            return key(a) > key(b);
+        else
+            return key(a) < key(b);
     };
     if (rank == 0) {
         std::iter_swap(values.begin(), std::min_element(values.begin(), values.end(), less));
@@ -80,7 +83,8 @@ void radix_select(std::span<Record> values, std::size_t rank, Key key) {
             return d;
         };
         std::array<std::size_t, 256> counts{};
-        for (const auto& v : values) ++counts[digit(v)];
+        for (const auto& v : values)
+            ++counts[digit(v)];
         unsigned bucket = 0;
         std::size_t preceding = 0;
         // Every record contributes exactly once, so rank < size implies a
@@ -90,21 +94,23 @@ void radix_select(std::span<Record> values, std::size_t rank, Key key) {
         assert(rank >= preceding && rank - preceding < counts[bucket]);
         // Constant digits need no partition, but still advance to the next byte.
         if (counts[bucket] == values.size()) {
-            if constexpr (prefix_only) if (rank + 1 == values.size()) return;
+            if constexpr (prefix_only)
+                if (rank + 1 == values.size()) return;
             // Earlier digits agree throughout this range. An exact variation
             // mask lets narrow-domain inputs skip all remaining constant bytes.
             K variation = 0;
             const K first_key = key(values.front());
-            for (const auto& v : values) variation |= key(v) ^ first_key;
+            for (const auto& v : values)
+                variation |= key(v) ^ first_key;
             if (!variation) return;
             shift = static_cast<int>((std::bit_width(variation) - 1) / 8 * 8) + 8;
             continue; // The loop decrement advances to the highest varying byte.
         }
         auto first = values.begin();
-        auto boundary = std::partition(first, values.end(),
-            [&](const Record& v) { return digit(v) < bucket; });
+        auto boundary =
+            std::partition(first, values.end(), [&](const Record& v) { return digit(v) < bucket; });
         auto end = std::partition(boundary, values.end(),
-            [&](const Record& v) { return digit(v) == bucket; });
+                                  [&](const Record& v) { return digit(v) == bucket; });
         // Catch inconsistent projections in debug builds before narrowing the
         // span. These checks do not establish extractor purity in general.
         assert(static_cast<std::size_t>(boundary - first) == preceding);
@@ -112,7 +118,25 @@ void radix_select(std::span<Record> values, std::size_t rank, Key key) {
         rank -= preceding;
         values = values.subspan(static_cast<std::size_t>(boundary - first),
                                 static_cast<std::size_t>(end - boundary));
-        if constexpr (prefix_only) if (rank + 1 == values.size()) return;
+        if constexpr (prefix_only)
+            if (rank + 1 == values.size()) return;
     }
+}
+
+// The public boundary has already checked k <= size. Keep the measured tiny-heap
+// strategy here, beside selection + prefix-sort composition, rather than in APIs.
+template<class Record, class Key>
+    requires encoded_projection<Record, Key>
+void partial_sort_projected(std::span<Record> values, std::size_t k, Key& key) {
+    if (!k) return;
+    // A tiny heap avoids radix histogram/partition overhead for small prefixes.
+    if (k <= 32 && k != values.size()) {
+        std::partial_sort(values.begin(), values.begin() + k, values.end(),
+                          [&](const Record& a, const Record& b) { return key(a) < key(b); });
+        return;
+    }
+    auto prefix = values.first(k);
+    if (k != values.size()) radix_select<selection_mode::smallest_prefix>(values, k - 1, key);
+    sort_projected(prefix, key);
 }
 } // namespace radixkit::detail

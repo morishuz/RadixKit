@@ -19,13 +19,11 @@ bool less_pair(const Pair& a,const Pair& b) {
 }
 void check(const std::vector<std::uint64_t>& input) {
     auto expected=input;std::sort(expected.begin(),expected.end());
-    for(unsigned method=0;method<5;++method) {
+    for(unsigned method=0;method<3;++method) {
         auto v=input;auto key=[](std::uint64_t x){return x;};
         if(method==0)radixkit::sort(v);
-        if(method==1)radixkit::detail::radix64_sort<8,4>(std::span(v),key);
-        if(method==2)radixkit::detail::radix64_sort<11,2>(std::span(v),key);
-        if(method==3)radixkit::detail::radix64_sort<11,4>(std::span(v),key);
-        if(method==4)radixkit::detail::radix64_sort<16,1>(std::span(v),key);
+        if(method==1)radixkit::detail::radix64_sort(std::span(v),key);
+        if(method==2)radixkit::detail::radix64_sort<true>(std::span(v),key);
         if(v!=expected)throw std::runtime_error("uint64 mismatch");
         ++checks;
         std::vector<Pair> records;records.reserve(input.size());
@@ -33,10 +31,8 @@ void check(const std::vector<std::uint64_t>& input) {
         auto reference=records;std::sort(reference.begin(),reference.end(),less_pair);
         auto get=[](const Pair& r){return r.key;};
         if(method==0)radixkit::sort(records);
-        if(method==1)radixkit::detail::radix64_sort<8,4>(std::span(records),get);
-        if(method==2)radixkit::detail::radix64_sort<11,2>(std::span(records),get);
-        if(method==3)radixkit::detail::radix64_sort<11,4>(std::span(records),get);
-        if(method==4)radixkit::detail::radix64_sort<16,1>(std::span(records),get);
+        if(method==1)radixkit::detail::radix64_sort(std::span(records),get);
+        if(method==2)radixkit::detail::radix64_sort<true>(std::span(records),get);
         if(!std::is_sorted(records.begin(),records.end(),[&](const Pair& a,const Pair& b){return get(a)<get(b);}))
             throw std::runtime_error("pair key order");
         // Canonicalize only after checking key order: ties need not be stable.
