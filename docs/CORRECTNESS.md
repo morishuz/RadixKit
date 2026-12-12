@@ -33,16 +33,22 @@ For Clang or GCC sanitizers, use a separate build:
 cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DRADIXKIT_BUILD_STRESS_TESTS=ON \
   -DCMAKE_CXX_FLAGS="-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
 cmake --build build-san --parallel 2
-ctest --test-dir build-san --output-on-failure
+ASAN_OPTIONS=detect_stack_use_after_return=0 ctest --test-dir build-san --output-on-failure
 ```
+
+Recent sanitizer runtimes enable stack-use-after-return detection by default,
+which makes the selection test's reference sorts many times slower (over
+14 minutes instead of about 20 seconds with GCC 13); the option above disables it.
 
 `python3 scripts/check_adaptive_mutations.py` optionally checks that the stress
 oracle catches three deliberately broken copies in an ignored build directory.
 It does not edit the installed/library sources. `scripts/check_package.py`
 checks both relocated installation and add_subdirectory consumers.
 
-Tests reduce risk; they are not a proof of correctness. Current executed
-validation is on Apple M1/Apple Clang. Windows, GCC/libstdc++, x86, MSan,
+Tests reduce risk; they are not a proof of correctness. Executed validation
+covers Apple M1/Apple Clang, and CI (`.github/workflows/ci.yml`) runs the
+Release and ASan/UBSan suites on Linux x86-64 with GCC/libstdc++ and Clang.
+Windows, MSan,
 small-stack workers and arrays above UINT32_MAX elements remain unvalidated.
 Extractor determinism and non-mutation are caller preconditions, as explained in
 [the API contract](API.md).

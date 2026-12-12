@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: ${{ matrix.compiler }} ${{ matrix.build }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+        build: [release, sanitizers]
+        include:
+          - compiler: gcc
+            cxx: g++
+            # GCC 13 reports a known false positive (-Wstringop-overflow) inside
+            # libstdc++ vector copies in tests/selection_test.cpp at -O3.
+            werror: -Werror -Wno-error=stringop-overflow
+          - compiler: clang
+            cxx: clang++
+            werror: -Werror
+          - build: release
+            build_type: Release
+            extra_flags: ""
+            cmake_extra: -DRADIXKIT_BUILD_BENCHMARKS=ON
+          - build: sanitizers
+            build_type: Debug
+            extra_flags: -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+            cmake_extra: ""
+    env:
+      # Fake stacks make the reference std::sort checks very slow under ASan.
+      ASAN_OPTIONS: detect_stack_use_after_return=0:strict_string_checks=1
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Show toolchain
+        run: |
+          ${{ matrix.cxx }} --version
+          cmake --version
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DRADIXKIT_BUILD_STRESS_TESTS=ON
+          ${{ matrix.cmake_extra }}
+          "-DCMAKE_CXX_FLAGS=${{ matrix.werror }} ${{ matrix.extra_flags }}"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4 --timeout 1800
+
+  package:
+    name: Package consumers and release audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check install and add_subdirectory consumers
+        run: python3 scripts/check_package.py
+      - name: Audit release tree
+        run: python3 scripts/audit_release.py
