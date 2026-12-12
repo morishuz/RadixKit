@@ -16,7 +16,7 @@ void sort_projected(std::span<Record> values, Key&& key) {
         if constexpr (std::same_as<Record, std::uint32_t>)
             scatter_radix_sort(values);
         else
-            adaptive_sort(values, identity_key64{});
+            adaptive_sort(values, identity_key{});
     } else {
         using KeyType = std::remove_cvref_t<decltype(key(std::declval<const Record&>()))>;
         if constexpr (std::same_as<KeyType, std::uint32_t>)
@@ -33,7 +33,7 @@ void sort_with_policy(std::span<T> values, sort_policy policy) {
     } else if constexpr (std::same_as<T, std::uint32_t>) {
         scatter_radix_sort(values);
     } else {
-        sort_kernel(values, identity_key64{});
+        sort_kernel(values, identity_key{});
     }
 }
 

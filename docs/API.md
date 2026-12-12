@@ -136,9 +136,9 @@ four-lane table is 80 KiB and the uint64 two-lane LSD table is 84 KiB, before
 other locals and caller frames. These are table sizes, not bounds on total stack
 usage. Small-stack threads and embedded devices have not been validated.
 
-Above `UINT32_MAX` elements, plain uint32 radix sorting uses `size_t` counters;
-uint64 and projected-record paths fall back to `std::sort` (O(n log n)
-comparisons). O(n) scratch is an upper bound, not a promise that every path
+Above `UINT32_MAX` elements, full sorts use the same LSD kernel with a single
+lane of `size_t` counters (an 84 KiB table for 64-bit keys), and the adaptive
+front ends are skipped. O(n) scratch is an upper bound, not a promise that every path
 allocates an element buffer. Such huge inputs have not been tested; do not
 extrapolate the published timings across this boundary.
 

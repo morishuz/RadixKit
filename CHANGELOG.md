@@ -23,6 +23,12 @@ Improvements:
   lane counts, hash variants) removed. Kernels and thresholds are unchanged.
 - `clang-format` check in CI for headers, tests, benchmarks and examples.
 - Copyright holder renamed from "fast32 contributors" to "RadixKit contributors".
+- One LSD radix core replaces five separate kernels (key-only uint32 small and
+  large, records, `size_t` counters, MSD-partitioned buckets); benchmark parity
+  with the previous kernels. Inputs above `UINT32_MAX` records now use the radix
+  kernel with `size_t` counters instead of falling back to `std::sort`.
+- The two adaptive front ends share their sampling, equality-scan and
+  dominant-key partition code.
 - Single-header `radixkit.hpp` (`scripts/amalgamate.py`), tested in CI and
   attached with the source archive to GitHub releases by a tag-triggered
   workflow. `CONTRIBUTING.md` replaces `docs/RELEASE.md`; the historical 0.1.0

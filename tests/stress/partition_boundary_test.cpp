@@ -33,8 +33,7 @@ void check_keys(const std::vector<std::uint64_t>& input, bool direct) {
     std::sort(expected.begin(), expected.end());
     auto v = input;
     if (direct)
-        radixkit::detail::partitioned_radix64_sort(std::span(v),
-                                                   radixkit::detail::identity_key64{});
+        radixkit::detail::partitioned_radix64_sort(std::span(v), radixkit::detail::identity_key{});
     else
         radixkit::sort(std::span(v), radixkit::sort_policy::adaptive);
     if (v != expected) throw std::runtime_error("key partition boundary mismatch");
