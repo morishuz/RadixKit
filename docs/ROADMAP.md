@@ -1,16 +1,19 @@
 # Library roadmap
 
-The initial four-operation API is implemented: `sort`, `nth_element`,
+The core API is implemented: `sort`, `stable_sort`, `nth_element`,
 `partial_sort` and `top_k` support keys and records. Keys may be uint32/uint64,
 int32/int64 or float/double, in ascending or descending order, through
 order-preserving bit transforms onto the existing unsigned kernels.
 `stable_sort` and `stable_sort_by_key` reuse the stable LSD kernel. MIT licensing,
-packaging and reproducible correctness tests are in place. See [API](API.md).
+packaging, reproducible correctness tests and Linux x86-64 CI (GCC and Clang,
+Release and ASan/UBSan) are in place. See [API](API.md).
 The legacy uint32 `topk` entry point is preserved.
 
 Next priorities:
 
-- Validate on x86 and additional compilers; current evidence focuses on Apple M1.
+- Extend validation beyond Apple M1 and Linux x86-64 GCC/Clang: Windows/MSVC,
+  ARM Linux and MSan.
+- Publish x86 benchmark results; current timings cover Apple M1 only.
 - Broaden selection benchmarks across sizes, distributions and payload widths.
 - Consider reusable caller-owned scratch with precise size/alignment/overlap and
   exception contracts, if allocation measurements justify the added API surface.

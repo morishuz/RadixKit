@@ -19,7 +19,8 @@ Full-sort arguments are input size (at least 128), measured repetitions and rand
 uint32, uint64, key_value32 and key_value64 across uniform, 16-bit-range, 99%-zero,
 equal, ascending, descending, sparse-bit and nearly sorted inputs. Methods are
 RadixKit default, std::sort, ska_sort and ska_sort_copy. Plain keys also test the
-explicit adaptive policy. Both ska variants are retained because their strengths
+explicit adaptive policy. Signed, floating-point, descending and stable sorting
+are not yet covered by the runners. Both ska variants are retained because their strengths
 differ; compare against the faster one for the case being discussed.
 
 The ska_sort_copy adapter includes uninitialized scratch allocation, any required

@@ -9,6 +9,9 @@
   `partial_sort` and their `_by_key` forms.
 - `stable_sort` and `stable_sort_by_key`, using the stable LSD radix kernel.
 - `sort_policy` overloads for plain `int32_t`/`int64_t` arrays.
+- GitHub Actions CI on Linux x86-64 with GCC and Clang, running Release and
+  ASan/UBSan test suites (stress tests included) with warnings as errors.
+- Fixed the stress-test build with GCC.
 
 ## 0.1.0
 
