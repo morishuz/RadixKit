@@ -21,7 +21,10 @@ Improvements:
 - Internal headers reduced from 15 files in five namespaces to 5 files in
   `radixkit::detail`; unused research parameters (alternative digit widths,
   lane counts, hash variants) removed. Kernels and thresholds are unchanged.
-- `clang-format` check in CI for library headers.
+- `clang-format` check in CI for headers, tests, benchmarks and examples.
+- Tests: one `radixkit_tests` binary with shared helpers (`tests/support.hpp`),
+  a libFuzzer differential target with a seeded smoke suite, and CI jobs for
+  macOS (Apple Clang, Release and sanitizers), Windows (MSVC) and fuzzing.
 - `int32_t`, `int64_t`, `float` and `double` keys for every operation, plain and
   through `_by_key` extractors, via order-preserving encodings onto the unsigned
   kernels. Floats order `-0.0` before `+0.0` and all NaNs after `+infinity`.

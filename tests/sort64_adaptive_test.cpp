@@ -10,6 +10,9 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "support.hpp"
+
+namespace {
 
 namespace {
 using U64 = std::uint64_t;
@@ -58,9 +61,9 @@ void check_packed(std::vector<U64> input, Key key, const std::string& label) {
     auto expected = input;
     std::sort(expected.begin(), expected.end());
     radixkit::sort_by_key(std::span(input), key);
-    require(std::is_sorted(input.begin(), input.end(),
-                [&](U64 a, U64 b) { return key(a) < key(b); }),
-            label + ": packed key order");
+    require(
+        std::is_sorted(input.begin(), input.end(), [&](U64 a, U64 b) { return key(a) < key(b); }),
+        label + ": packed key order");
     // Canonicalize only after checking key order. Equal-key order is unspecified.
     std::sort(input.begin(), input.end());
     require(input == expected, label + ": packed payload preservation");
@@ -86,7 +89,8 @@ void check_large_opaque(std::mt19937_64& random) {
     const auto original = records;
     std::vector<U64> expected;
     expected.reserve(n);
-    for (const auto& record : records) expected.push_back(record.key);
+    for (const auto& record : records)
+        expected.push_back(record.key);
     std::sort(expected.begin(), expected.end());
     radixkit::sort_by_key(std::span(records), [](const Record& record) { return record.key; });
     std::vector<unsigned char> seen(n);
@@ -103,12 +107,13 @@ void check_large_opaque(std::mt19937_64& random) {
 }
 } // namespace
 
-int main() {
+RADIXKIT_TEST_SUITE(sort64_adaptive) {
     try {
         std::mt19937_64 random(20260912);
         for (std::size_t n : {0, 1, 2, 7, 127, 128, 129, 4095, 4096, 4097}) {
             std::vector<U64> values(n);
-            for (auto& value : values) value = random();
+            for (auto& value : values)
+                value = random();
             check(values, "size boundary " + std::to_string(n));
         }
 
@@ -127,12 +132,13 @@ int main() {
 
         for (unsigned pattern = 0; pattern < 4; ++pattern) {
             std::vector<U64> values(n);
-            for (std::size_t i = 0; i < n; ++i) values[i] = i / 3;
+            for (std::size_t i = 0; i < n; ++i)
+                values[i] = i / 3;
             if (pattern == 1) std::reverse(values.begin(), values.end());
             if (pattern < 2) std::swap(values[n - 6], values[n - 2]);
             if (pattern == 2) std::swap(values[2], values[3]);
             if (pattern == 3) {
-                std::swap(values[2], values[3]); // A repair can succeed first.
+                std::swap(values[2], values[3]);           // A repair can succeed first.
                 std::swap(values[n - 100], values[n - 2]); // Exceeds the write budget.
             }
             check(values, "local inversion " + std::to_string(pattern));
@@ -140,7 +146,8 @@ int main() {
 
         for (unsigned pattern = 0; pattern < 6; ++pattern) {
             std::vector<U64> values(n);
-            for (auto& value : values) value = random();
+            for (auto& value : values)
+                value = random();
             if (pattern < 4) {
                 for (std::size_t i = 0; i < 32; ++i) {
                     U64 sample = U64(1) << 63;
@@ -154,7 +161,8 @@ int main() {
                 values[1] = 0;
                 values[n - 2] = maximum;
             } else {
-                for (auto& value : values) value = maximum - (random() & 15);
+                for (auto& value : values)
+                    value = maximum - (random() & 15);
                 values[n - 2] = 0;
             }
             check(values, "sampling trap " + std::to_string(pattern));
@@ -163,19 +171,33 @@ int main() {
         for (unsigned pattern = 0; pattern < 5; ++pattern) {
             U64 minimum = maximum - 15;
             U64 width = 16;
-            if (pattern == 1) { minimum = (U64(1) << 32) - 127; width = 256; }
-            if (pattern == 2) { minimum = (U64(1) << 63) - 127; width = 256; }
-            if (pattern == 3) { minimum = maximum - 1023; width = 1024; }
-            if (pattern == 4) { minimum = maximum - 1024; width = 1025; }
+            if (pattern == 1) {
+                minimum = (U64(1) << 32) - 127;
+                width = 256;
+            }
+            if (pattern == 2) {
+                minimum = (U64(1) << 63) - 127;
+                width = 256;
+            }
+            if (pattern == 3) {
+                minimum = maximum - 1023;
+                width = 1024;
+            }
+            if (pattern == 4) {
+                minimum = maximum - 1024;
+                width = 1025;
+            }
             std::vector<U64> values(n);
-            for (auto& value : values) value = minimum + random() % width;
+            for (auto& value : values)
+                value = minimum + random() % width;
             values.front() = minimum;
             values.back() = minimum + width - 1;
             check(values, "shifted range " + std::to_string(pattern));
         }
         for (std::size_t count : {262143, 262144, 262145}) {
             std::vector<U64> values(count);
-            for (auto& value : values) value = maximum - (random() & 65535);
+            for (auto& value : values)
+                value = maximum - (random() & 65535);
             values.front() = maximum - 65535;
             values.back() = maximum;
             check(values, "maximum counting range cutoff " + std::to_string(count));
@@ -201,7 +223,7 @@ int main() {
                     values[index] = i % 2 ? maximum : 0;
                 }
                 check(values, "dominant pivot " + std::to_string(pivot) +
-                    (clustered ? " clustered" : " interleaved"));
+                                  (clustered ? " clustered" : " interleaved"));
             }
         }
 
@@ -230,15 +252,18 @@ int main() {
                 values[i] = (U64(i % 64) << 58) | (random() & low_mask);
             for (std::size_t i = 0; i < 32; ++i)
                 values[sample_index(n, i)] = (U64((i * 7) % 16) << 58) | (random() & low_mask);
-            check_packed(values, [](U64 value) -> U64 { return value & ~low_mask; },
-                         "packed full-width dictionary keys");
+            check_packed(
+                values, [](U64 value) -> U64 { return value & ~low_mask; },
+                "packed full-width dictionary keys");
         }
         check_large_opaque(random);
 
-        std::cout << "Passed " << checks << " public wide-sort checks across "
-                  << cases << " adaptive input cases\n";
+        std::cout << "Passed " << checks << " public wide-sort checks across " << cases
+                  << " adaptive input cases\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
     }
+    return 0;
 }
+} // namespace

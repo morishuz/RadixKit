@@ -16,6 +16,7 @@ option(RADIXKIT_BUILD_TESTS "Build library correctness tests" ${RADIXKIT_TOP_LEV
 option(RADIXKIT_BUILD_EXAMPLES "Build the library usage example" ${RADIXKIT_TOP_LEVEL})
 option(RADIXKIT_BUILD_BENCHMARKS "Build benchmark runners and bundled baselines" OFF)
 option(RADIXKIT_BUILD_STRESS_TESTS "Build sustained differential sorting tests" OFF)
+option(RADIXKIT_BUILD_FUZZERS "Build the libFuzzer differential target (Clang only)" OFF)
 option(RADIXKIT_NATIVE_BENCHMARKS "Tune every benchmark competitor for this CPU" OFF)
 
 add_library(radixkit INTERFACE)
@@ -52,22 +53,17 @@ endfunction()
 
 if(RADIXKIT_BUILD_TESTS)
   enable_testing()
-  radixkit_executable(radixkit_api_test tests/api_test.cpp)
-  add_test(NAME radixkit_api_contracts COMMAND radixkit_api_test)
-  radixkit_executable(radixkit_selection_test tests/selection_test.cpp)
-  add_test(NAME radixkit_selection_correctness COMMAND radixkit_selection_test)
-  radixkit_executable(radixkit_topk_test tests/topk_test.cpp)
-  radixkit_executable(radixkit_sort_test tests/sort_test.cpp)
-  radixkit_executable(radixkit_sort64_test tests/sort64_test.cpp)
-  radixkit_executable(radixkit_sort64_adaptive_test tests/sort64_adaptive_test.cpp)
-  radixkit_executable(radixkit_adaptive_policy_test tests/adaptive_policy_test.cpp)
-  radixkit_executable(radixkit_key_types_test tests/key_types_test.cpp)
-  add_test(NAME radixkit_topk_correctness COMMAND radixkit_topk_test)
-  add_test(NAME radixkit_sort_correctness COMMAND radixkit_sort_test)
-  add_test(NAME radixkit_sort64_correctness COMMAND radixkit_sort64_test)
-  add_test(NAME radixkit_sort64_adaptive_correctness COMMAND radixkit_sort64_adaptive_test)
-  add_test(NAME radixkit_adaptive_policy_correctness COMMAND radixkit_adaptive_policy_test)
-  add_test(NAME radixkit_key_types_correctness COMMAND radixkit_key_types_test)
+  # One binary holds every suite; ctest runs each suite as its own test.
+  set(radixkit_suites api sort sort64 sort64_adaptive adaptive_policy key_types selection top_k
+      fuzz_smoke)
+  radixkit_executable(radixkit_tests tests/main.cpp)
+  target_sources(radixkit_tests PRIVATE
+    tests/api_test.cpp tests/sort_test.cpp tests/sort64_test.cpp tests/sort64_adaptive_test.cpp
+    tests/adaptive_policy_test.cpp tests/key_types_test.cpp tests/selection_test.cpp
+    tests/topk_test.cpp tests/fuzz_smoke_test.cpp tests/fuzz/fuzz_operations.cpp)
+  foreach(suite IN LISTS radixkit_suites)
+    add_test(NAME radixkit_${suite} COMMAND radixkit_tests ${suite})
+  endforeach()
 endif()
 
 if(RADIXKIT_BUILD_EXAMPLES)
@@ -83,6 +79,12 @@ if(RADIXKIT_BUILD_STRESS_TESTS)
     add_test(NAME radixkit_allocation_failures COMMAND radixkit_allocation_failure_test)
     add_test(NAME radixkit_partition_boundaries COMMAND radixkit_partition_boundary_test)
   endif()
+endif()
+
+if(RADIXKIT_BUILD_FUZZERS)
+  radixkit_executable(radixkit_fuzz tests/fuzz/fuzz_operations.cpp)
+  target_compile_options(radixkit_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+  target_link_options(radixkit_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
 endif()
 
 # Benchmark dependencies are optional and never installed with the library.

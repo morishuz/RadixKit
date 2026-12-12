@@ -25,9 +25,7 @@ jobs:
         include:
           - compiler: gcc
             cxx: g++
-            # GCC 13 reports a known false positive (-Wstringop-overflow) inside
-            # libstdc++ vector copies in tests/selection_test.cpp at -O3.
-            werror: -Werror -Wno-error=stringop-overflow
+            werror: -Werror
           - compiler: clang
             cxx: clang++
             werror: -Werror
@@ -69,13 +67,66 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 4 --timeout 1800
 
+  macos:
+    name: macOS AppleClang ${{ matrix.build }}
+    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: release
+            build_type: Release
+            flags: -Werror
+          - build: sanitizers
+            build_type: Debug
+            flags: -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+    env:
+      ASAN_OPTIONS: detect_stack_use_after_return=0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DRADIXKIT_BUILD_STRESS_TESTS=ON "-DCMAKE_CXX_FLAGS=${{ matrix.flags }}"
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 3 --timeout 1800
+
+  windows:
+    name: Windows MSVC Release
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DRADIXKIT_BUILD_STRESS_TESTS=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --parallel 4 --timeout 1800
+
+  fuzz:
+    name: libFuzzer differential (2 minutes)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release \
+            -DRADIXKIT_BUILD_TESTS=OFF -DRADIXKIT_BUILD_EXAMPLES=OFF -DRADIXKIT_BUILD_FUZZERS=ON
+          cmake --build build --target radixkit_fuzz
+      - name: Fuzz
+        run: |
+          mkdir -p corpus
+          ./build/radixkit_fuzz -max_total_time=120 -max_len=65536 -timeout=20 corpus
+
   package:
     name: Package consumers and release audit
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Check formatting of library headers
-        run: clang-format-18 --dry-run --Werror include/radixkit/*.hpp include/radixkit/detail/*.hpp examples/*.cpp
+        run: clang-format-18 --dry-run --Werror include/radixkit/*.hpp include/radixkit/detail/*.hpp examples/*.cpp bench/*.cpp tests/*.cpp tests/*.hpp tests/*/*.cpp
       - name: Check install and add_subdirectory consumers
         run: python3 scripts/check_package.py
       - name: Audit release tree

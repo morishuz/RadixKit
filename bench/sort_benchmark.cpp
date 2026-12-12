@@ -18,14 +18,18 @@
 #include <vector>
 #include <ska_sort.hpp>
 
-template<class T> auto key(const T& row) {
-    if constexpr (std::is_integral_v<T>) return row;
-    else return row.key;
+template<class T>
+auto key(const T& row) {
+    if constexpr (std::is_integral_v<T>)
+        return row;
+    else
+        return row.key;
 }
 
-template<class T> void run(const char* type, std::size_t n, int repeats, std::uint64_t seed) {
+template<class T>
+void run(const char* type, std::size_t n, int repeats, std::uint64_t seed) {
     std::mt19937_64 rng(seed);
-    const char* distributions[] = {"uniform", "uniform16", "zeros99", "equal",
+    const char* distributions[] = {"uniform",   "uniform16",  "zeros99", "equal",
                                    "ascending", "descending", "sparse8", "nearly_sorted"};
     const char* methods[] = {"std_sort", "ska_sort", "ska_sort_copy", "radixkit", "adaptive"};
     const unsigned method_count = std::is_integral_v<T> ? 5 : 4;
@@ -47,14 +51,19 @@ template<class T> void run(const char* type, std::size_t n, int repeats, std::ui
                     sparse |= K((value >> bit) & 1) << (bit * sizeof(K));
                 value = sparse;
             }
-            if constexpr (std::is_integral_v<T>) input[i] = value;
-            else input[i] = {value, i};
+            if constexpr (std::is_integral_v<T>)
+                input[i] = value;
+            else
+                input[i] = {value, i};
         }
-        if (distribution == 7 && n) for (unsigned i = 0; i < 32; ++i) {
-            auto a = rng() % n, b = rng() % n;
-            if constexpr (std::is_integral_v<T>) std::swap(input[a], input[b]);
-            else std::swap(input[a].key, input[b].key);
-        }
+        if (distribution == 7 && n)
+            for (unsigned i = 0; i < 32; ++i) {
+                auto a = rng() % n, b = rng() % n;
+                if constexpr (std::is_integral_v<T>)
+                    std::swap(input[a], input[b]);
+                else
+                    std::swap(input[a].key, input[b].key);
+            }
         auto expected = input;
         std::sort(expected.begin(), expected.end(), less);
         for (int repeat = -1; repeat < repeats; ++repeat) {
@@ -63,8 +72,10 @@ template<class T> void run(const char* type, std::size_t n, int repeats, std::ui
                 auto values = input; // Same data; input copying is outside timing.
                 const auto start = std::chrono::steady_clock::now();
                 if (method == 0) {
-                    if constexpr (std::is_integral_v<T>) std::sort(values.begin(), values.end());
-                    else std::sort(values.begin(), values.end(), less);
+                    if constexpr (std::is_integral_v<T>)
+                        std::sort(values.begin(), values.end());
+                    else
+                        std::sort(values.begin(), values.end(), less);
                 }
                 if (method == 1) ska_sort(values.begin(), values.end(), extract);
                 if (method == 2) {
@@ -78,7 +89,8 @@ template<class T> void run(const char* type, std::size_t n, int repeats, std::ui
                 const auto stop = std::chrono::steady_clock::now();
                 // Validate sorted keys and the entire permutation outside timing.
                 for (std::size_t i = 0; i < n; ++i)
-                    if (key(values[i]) != key(expected[i])) throw std::runtime_error("incorrect keys");
+                    if (key(values[i]) != key(expected[i]))
+                        throw std::runtime_error("incorrect keys");
                 if constexpr (!std::is_integral_v<T>) {
                     std::vector<bool> seen(n);
                     for (const auto& row : values) {
@@ -88,9 +100,11 @@ template<class T> void run(const char* type, std::size_t n, int repeats, std::ui
                     }
                 }
                 if (repeat >= 0)
-                    std::cout << type << ',' << n << ',' << seed << ',' << distributions[distribution]
-                              << ',' << repeat << ',' << methods[method] << ','
-                              << std::chrono::duration<double, std::milli>(stop - start).count() << '\n';
+                    std::cout << type << ',' << n << ',' << seed << ','
+                              << distributions[distribution] << ',' << repeat << ','
+                              << methods[method] << ','
+                              << std::chrono::duration<double, std::milli>(stop - start).count()
+                              << '\n';
             }
         }
     }
