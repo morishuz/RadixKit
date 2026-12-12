@@ -64,25 +64,51 @@ bool bounded_order_repair(std::span<Record> values, Key key, bool descending = f
     return true;
 }
 
-struct identity_key64 {
-    std::uint64_t operator()(std::uint64_t value) const { return value; }
-};
+// Shared by both front ends below. Samples only choose a strategy; every
+// shortcut is verified on the full input before it is trusted.
 
-// Four independent reductions allow the compiler to vectorize scalar keys and
-// avoid one loop-carried dependency for every record. No sample proves equality.
+// Thirty-two evenly spaced keys, including the first and last; n >= 32. The
+// caller bounds n, so the products cannot overflow size_t.
 template<class Record, class Key>
-bool all_equal(std::span<Record> values, Key& key, std::uint64_t pivot) {
-    std::uint64_t a = 0, b = 0, c = 0, d = 0;
-    std::size_t i = 0;
-    for (; values.size() - i >= 4; i += 4) {
-        a |= key(values[i]) ^ pivot;
-        b |= key(values[i + 1]) ^ pivot;
-        c |= key(values[i + 2]) ^ pivot;
-        d |= key(values[i + 3]) ^ pivot;
+std::array<key_image_t<Record, Key>, 32> sample_keys(std::span<const Record> values, Key& key) {
+    std::array<key_image_t<Record, Key>, 32> sample;
+    const auto n = values.size();
+    const auto step = (n - 1) / 31, remainder = (n - 1) % 31;
+    for (std::size_t i = 0; i < sample.size(); ++i)
+        sample[i] = key(values[i * step + i * remainder / 31]);
+    return sample;
+}
+
+// Exact check that every key equals pivot, read in 256-record chunks so that
+// a mismatch stops the scan early while each chunk still vectorizes.
+template<class Record, class Key, class K>
+bool all_equal(std::span<const Record> values, Key& key, K pivot) {
+    for (std::size_t begin = 0; begin < values.size(); begin += 256) {
+        const auto end = std::min(values.size(), begin + 256);
+        K differences = 0;
+        for (auto i = begin; i < end; ++i)
+            differences |= key(values[i]) ^ pivot;
+        if (differences) return false;
     }
-    for (; i < values.size(); ++i)
-        a |= key(values[i]) ^ pivot;
-    return (a | b | c | d) == 0;
+    return true;
+}
+
+// Three-way partition around a dominant key, then sorts the < and > parts.
+// Extreme pivots need only one partition pass.
+template<class Record, class Key, class K, class Sort>
+void sort_around(std::span<Record> values, Key& key, K pivot, Sort sort_part) {
+    auto equal = values.begin();
+    if (pivot != 0)
+        equal = std::partition(values.begin(), values.end(),
+                               [&](const Record& record) { return key(record) < pivot; });
+    auto upper = values.end();
+    if (pivot != std::numeric_limits<K>::max())
+        upper = std::partition(equal, values.end(),
+                               [&](const Record& record) { return key(record) == pivot; });
+    const auto left = static_cast<std::size_t>(equal - values.begin());
+    const auto right = static_cast<std::size_t>(upper - values.begin());
+    if (left > 1) sort_part(values.first(left));
+    if (values.size() - right > 1) sort_part(values.subspan(right));
 }
 
 // A sample proposes a range; the full read verifies it before any records are
@@ -121,7 +147,7 @@ bool count_range(std::span<Record> values, Key& key, std::uint64_t minimum, std:
             counts[range + bucket] + counts[2 * range + bucket] + counts[3 * range + bucket];
 
     if constexpr (std::is_same_v<Record, std::uint64_t> &&
-                  std::is_same_v<std::remove_cvref_t<Key>, identity_key64>) {
+                  std::is_same_v<std::remove_cvref_t<Key>, identity_key>) {
         // Reconstructing keys is valid only for the explicit identity-key API.
         // A uint64_t with some other extractor can itself contain payload bits.
         std::size_t output = 0;
@@ -228,7 +254,7 @@ bool try_dictionary(std::span<Record> values, Key key) {
                         counts[3 * table_size + slot];
     }
     if constexpr (std::is_same_v<Record, std::uint64_t> &&
-                  std::is_same_v<std::remove_cvref_t<Key>, identity_key64>) {
+                  std::is_same_v<std::remove_cvref_t<Key>, identity_key>) {
         std::size_t output = 0;
         for (unsigned entry = 0; entry < distinct; ++entry) {
             const auto slot = ordered_slots[entry];
@@ -286,21 +312,14 @@ void adaptive_frontend(std::span<Record> values, Key key, Fallback fallback) {
         fallback(values);
         return;
     }
-    constexpr std::size_t sample_size = 32;
-    std::array<std::uint64_t, sample_size> sample;
-    // n is bounded above, so these products cannot overflow size_t on a
-    // supported 64-bit target; division includes both the first and last key.
-    const auto step = (n - 1) / (sample_size - 1);
-    const auto remainder = (n - 1) % (sample_size - 1);
-    for (std::size_t i = 0; i < sample_size; ++i)
-        sample[i] = key(values[i * step + i * remainder / (sample_size - 1)]);
-
+    auto sample = sample_keys<Record>(values, key);
+    constexpr std::size_t sample_size = sample.size();
     bool ascending = true, descending = true;
     for (std::size_t i = 1; i < sample_size; ++i) {
         ascending &= sample[i - 1] <= sample[i];
         descending &= sample[i - 1] >= sample[i];
     }
-    if (ascending && descending && all_equal(values, key, sample[0])) return;
+    if (ascending && descending && all_equal<Record>(values, key, sample[0])) return;
     if (ascending && bounded_order_repair(values, key, false)) return;
     if (descending && bounded_order_repair(values, key, true)) {
         std::reverse(values.begin(), values.end());
@@ -309,20 +328,7 @@ void adaptive_frontend(std::span<Record> values, Key key, Fallback fallback) {
     std::sort(sample.begin(), sample.end());
     const auto pivot = sample[sample_size / 2];
     if (std::count(sample.begin(), sample.end(), pivot) >= 28) {
-        // Extreme pivots let us omit one whole partition pass. For all other
-        // pivots, the two partitions establish < pivot, == pivot, > pivot.
-        auto equal = values.begin();
-        if (pivot != 0)
-            equal = std::partition(values.begin(), values.end(),
-                                   [&](const Record& record) { return key(record) < pivot; });
-        auto upper = values.end();
-        if (pivot != std::numeric_limits<std::uint64_t>::max())
-            upper = std::partition(equal, values.end(),
-                                   [&](const Record& record) { return key(record) == pivot; });
-        const auto left = static_cast<std::size_t>(equal - values.begin());
-        const auto right = static_cast<std::size_t>(upper - values.begin());
-        if (left > 1) fallback(values.first(left));
-        if (n - right > 1) fallback(values.subspan(right));
+        sort_around(values, key, pivot, fallback);
         return;
     }
     {
@@ -380,7 +386,7 @@ void key_fallback_sort(std::span<T> values) {
     if constexpr (sizeof(T) == 4)
         scatter_radix_sort(values);
     else
-        adaptive_sort(values, identity_key64{});
+        adaptive_sort(values, identity_key{});
 }
 
 // Exact, read-only validation. A rejection must precede counter allocation.
@@ -501,19 +507,6 @@ bool try_histogram(std::span<T> values, T first, T mask) {
     return mask_histogram<false>(values, first, mask);
 }
 
-template<class T>
-bool all_equal(std::span<T> values, T first) {
-    for (std::size_t begin = 0; begin < values.size();) {
-        T differences = 0;
-        const auto end = begin + std::min(std::size_t(256), values.size() - begin);
-        for (auto i = begin; i < end; ++i)
-            differences |= values[i] ^ first;
-        if (differences) return false;
-        begin = end;
-    }
-    return true;
-}
-
 template<bool Descending, class T>
 bool check_and_repair(std::span<T> values) {
     const auto before = [](T a, T b) {
@@ -531,7 +524,7 @@ bool check_and_repair(std::span<T> values) {
     // writes and MUST fail. No successful repair can invalidate that prefix.
     // This avoids rescanning a potentially huge prefix before the first repair.
     const auto start = index > budget ? index - budget : 0;
-    return bounded_order_repair(values.subspan(start), [](T x) { return x; }, Descending, budget);
+    return bounded_order_repair(values.subspan(start), identity_key{}, Descending, budget);
 }
 
 template<class T>
@@ -554,20 +547,19 @@ void adaptive_key_sort(std::span<T> values) {
         key_fallback_sort(values);
         return;
     }
+    identity_key key;
     const T first = values[0];
-    std::array<T, 32> sample{};
+    const auto sample = sample_keys<T>(values, key);
     T mask = 0;
     bool ascending = true, descending = true;
-    const auto step = (n - 1) / 31, remainder = (n - 1) % 31;
     for (std::size_t i = 0; i < sample.size(); ++i) {
-        sample[i] = values[i * step + i * remainder / 31];
         mask |= sample[i] ^ first;
         if (i) {
             ascending &= sample[i - 1] <= sample[i];
             descending &= sample[i - 1] >= sample[i];
         }
     }
-    if (!mask && all_equal(values, first)) return;
+    if (!mask && all_equal<T>(values, key, first)) return;
     T majority = first;
     unsigned votes = 0;
     for (auto x : sample) {
@@ -590,7 +582,6 @@ void adaptive_key_sort(std::span<T> values) {
         descending &= local_down;
         dominated &= matches >= 56;
     }
-    const auto key = [](T x) { return x; };
     if (sizeof(T) == 4 || n <= 4096) {
         // Simple order checks avoid the repair-loop overhead for narrow keys
         // and small wide-key arrays. Repair only after finding an inversion.
@@ -607,15 +598,7 @@ void adaptive_key_sort(std::span<T> values) {
         }
     }
     if (dominated) {
-        auto equal = values.begin();
-        if (majority != 0)
-            equal = std::partition(values.begin(), values.end(),
-                                   [majority](T x) { return x < majority; });
-        auto upper = values.end();
-        if (majority != std::numeric_limits<T>::max())
-            upper = std::partition(equal, values.end(), [majority](T x) { return x == majority; });
-        key_fallback_sort(values.first(static_cast<std::size_t>(equal - values.begin())));
-        key_fallback_sort(values.subspan(static_cast<std::size_t>(upper - values.begin())));
+        sort_around(values, key, majority, [](std::span<T> part) { key_fallback_sort(part); });
         return;
     }
     if (try_histogram(values, first, mask)) return;

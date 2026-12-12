@@ -28,8 +28,15 @@ Stable sorting uses only the plain LSD record kernel (or `std::stable_sort`
 below 128 elements); the adaptive front ends are excluded because they reorder
 ties. Plain signed and descending integer arrays are XOR-rewritten in place to
 their unsigned images around the key-only kernels.
-Ordinary and run-batched record radix sorting share their histogram/scatter core.
-Specialized 32-bit and partitioned 64-bit layouts remain separate.
+Every full radix sort runs one LSD core in `lsd.hpp` (`lsd_sort`): count all
+digits in one read with independent histogram lanes, skip digits that are
+constant across the input, prefix-sum, then scatter with compile-time shifts.
+Key-only uint32 arrays, records, run-batched passes, the `size_t`-counter path
+for huge inputs and the per-bucket passes of the MSD-first partitioned sort are
+instantiations of it. The two adaptive front ends in `adaptive.hpp` (one for
+plain integer keys under `sort_policy::adaptive`, one for 64-bit keys and
+records by default) share their sampling, equality scan and dominant-key
+partition helpers.
 
 Selection follows only the bucket containing the rank. Near-end nth-element
 ranks may use a small heap in the input, with a bounded number of replacements

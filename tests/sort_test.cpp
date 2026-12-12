@@ -18,7 +18,9 @@ void radix(std::span<std::uint32_t> v) { radixkit::sort(v, radixkit::sort_policy
 // Exercise the size_t-counter fallback at affordable sizes; this does not
 // simulate or validate allocations above UINT32_MAX elements.
 void plain(std::span<std::uint32_t> v) { radixkit::sort(v); }
-void fallback(std::span<std::uint32_t> v) { radixkit::detail::radix_sort(v); }
+void fallback(std::span<std::uint32_t> v) {
+    radixkit::detail::lsd_sort_huge(v, radixkit::detail::identity_key{});
+}
 struct Method {
     const char* name;
     Function function;
