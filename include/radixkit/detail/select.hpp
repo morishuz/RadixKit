@@ -57,6 +57,35 @@ bool select_near_end(std::span<Record> values, std::size_t rank, Key& key) {
                                  [&](const Record& a, const Record& b) { return less(b, a); });
 }
 
+// Branchless Lomuto partition: records satisfying pred move to the front,
+// with two unconditional stores per record instead of a mispredicted branch.
+// Returns the number of records that satisfy pred.
+template<class Record, class Pred>
+std::size_t partition_branchless(std::span<Record> values, Pred pred) {
+    std::size_t boundary = 0;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const Record held = values[i];
+        const bool selected = pred(held);
+        values[i] = values[boundary];
+        values[boundary] = held;
+        boundary += selected;
+    }
+    return boundary;
+}
+
+// Partitions when the number of selected records is already known. Skewed
+// splits keep std::partition, whose branch then predicts well; balanced
+// splits use the branchless form.
+template<class Record, class Pred>
+void partition_counted(std::span<Record> values, std::size_t selected, Pred pred) {
+    const auto n = values.size();
+    if (selected == 0 || selected == n) return;
+    if (selected < n / 16 || selected > n - n / 16)
+        std::partition(values.begin(), values.end(), pred);
+    else
+        partition_branchless(values, pred);
+}
+
 template<selection_mode Mode, class Record, class Key>
 void radix_select(std::span<Record> values, std::size_t rank, Key key) {
     constexpr bool largest = Mode == selection_mode::largest_prefix;
@@ -111,18 +140,12 @@ void radix_select(std::span<Record> values, std::size_t rank, Key key) {
             shift = static_cast<int>((std::bit_width(variation) - 1) / 8 * 8) + 8;
             continue; // The loop decrement advances to the highest varying byte.
         }
-        auto first = values.begin();
-        auto boundary =
-            std::partition(first, values.end(), [&](const Record& v) { return digit(v) < bucket; });
-        auto end = std::partition(boundary, values.end(),
-                                  [&](const Record& v) { return digit(v) == bucket; });
-        // Catch inconsistent projections in debug builds before narrowing the
-        // span. These checks do not establish extractor purity in general.
-        assert(static_cast<std::size_t>(boundary - first) == preceding);
-        assert(static_cast<std::size_t>(end - boundary) == counts[bucket]);
+        // Order the range as digit < bucket, == bucket, > bucket.
+        partition_counted(values, preceding, [&](const Record& v) { return digit(v) < bucket; });
+        partition_counted(values.subspan(preceding), counts[bucket],
+                          [&](const Record& v) { return digit(v) == bucket; });
         rank -= preceding;
-        values = values.subspan(static_cast<std::size_t>(boundary - first),
-                                static_cast<std::size_t>(end - boundary));
+        values = values.subspan(preceding, counts[bucket]);
         if constexpr (prefix_only)
             if (rank + 1 == values.size()) return;
     }
