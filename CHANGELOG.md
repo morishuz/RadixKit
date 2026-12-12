@@ -13,6 +13,10 @@ Breaking changes:
 
 Improvements:
 
+- README rewritten as a short overview. Documentation is now `docs/API.md`,
+  `docs/PERFORMANCE.md` (with new x86-64 results), `docs/DESIGN.md` and
+  `CONTRIBUTING.md`, which replace `BENCHMARKING.md`, `ARCHITECTURE.md`,
+  `CORRECTNESS.md` and `ROADMAP.md`.
 - `sort_by_key`, `stable_sort_by_key`, `nth_element_by_key`,
   `partial_sort_by_key` and `top_k_by_key` now accept `std::vector`,
   `std::array` and C arrays directly, without wrapping them in `std::span`.

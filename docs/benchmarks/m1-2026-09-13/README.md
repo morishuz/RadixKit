@@ -201,4 +201,4 @@ python3 scripts/summarize_sort.py build-m1-public/results/sort-*.csv > build-m1-
 
 Archived [raw trials](trials.csv) and [per-case summary](summary.csv) include all
 formats, sizes and policies. Ratios use unrounded medians. See the general
-[benchmark guide](../../BENCHMARKING.md) for fairness and interpretation.
+[performance guide](../../PERFORMANCE.md) for fairness and interpretation.

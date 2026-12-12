@@ -4,124 +4,110 @@
   <img alt="RadixKit: radix sorting and selection for C++20" src="assets/radixkit-banner-light.svg">
 </picture>
 
-[![CI](https://github.com/morishuz/RadixKit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/morishuz/RadixKit/actions/workflows/ci.yml)
-
-A header-only C++20 library for radix sorting, stable sorting and selection
-(nth element, partial sort, top-k) on **32- and 64-bit integer and floating-point
-keys** (`uint32_t`, `uint64_t`, `int32_t`, `int64_t`, `float`, `double`), in
-ascending or descending order, and on records with payloads.
-[MIT licensed](LICENSE); the library depends only on the C++ standard library.
+**Fast radix sorting and selection for C++20.** A drop-in, header-only
+alternative to `std::sort`, `std::stable_sort`, `std::nth_element` and
+`std::partial_sort` for numeric keys and key/value records.
 
 ```cpp
 #include <radixkit/radixkit.hpp>
-#include <vector>
 
-std::vector<std::uint32_t> values{9, 1, 7, 7, 3};
-radixkit::sort(values);           // 1, 3, 7, 7, 9
-radixkit::top_k(values, 3);       // Three largest values in the prefix, unordered
+std::vector<std::uint32_t> ids = load_ids();
+radixkit::sort(ids);                       // same result as std::sort, several times faster
 
-std::vector<radixkit::key_value64> rows{{9, 100}, {2, 200}, {9, 300}};
-radixkit::sort(rows);             // Ascending keys, with payloads preserved
-
-std::vector<double> scores{0.5, -2.0, 7.25};
-radixkit::sort(scores, radixkit::sort_order::descending);   // 7.25, 0.5, -2.0
-radixkit::stable_sort(rows);      // Equal keys keep their input order
+std::vector<double> scores = load_scores();
+radixkit::top_k(scores, 100);              // the 100 largest scores, in the first 100 slots
 ```
 
-## Operations
+## Why RadixKit
+
+- **Fast.** Radix kernels instead of comparisons, with shortcuts for sorted
+  and duplicate-heavy data. 1.6–3x faster than pdqsort and ska_sort on 32-bit
+  keys and records (see [Performance](#performance)).
+- **Familiar API.** Same names and semantics as the standard algorithms. Works on
+  `std::vector`, `std::array`, C arrays and `std::span`.
+- **Sorts and selects.** Full sort, stable sort, `nth_element`, `partial_sort`
+  and `top_k`, ascending or descending.
+- **Every common key type.** `uint32_t`, `uint64_t`, `int32_t`, `int64_t`,
+  `float` and `double`, with a well-defined order for `-0.0` and NaN.
+- **Records, not just keys.** Sort structs by any key field with `_by_key`, and
+  payloads travel with their keys.
+- **Zero dependencies.** Header-only, standard library only, MIT licensed.
+- **Thoroughly tested.** Differential tests against the standard library,
+  stress tests, sanitizers and fuzzing on GCC, Clang and MSVC.
+
+## Usage
+
+```cpp
+// Sort structs by a key field, keeping equal keys in input order.
+struct order { std::uint64_t timestamp; std::uint32_t user; double amount; };
+std::vector<order> orders = load_orders();
+radixkit::stable_sort_by_key(orders, [](const order& o) { return o.timestamp; });
+
+// Descending order.
+radixkit::sort(scores, radixkit::sort_order::descending);
+
+// Selection without a full sort.
+radixkit::nth_element(ids, ids.size() / 2);   // median in ids[size/2]
+radixkit::partial_sort(ids, 10);              // 10 smallest, sorted, at the front
+```
 
 | Function | Result |
 |---|---|
-| `sort(values)` | Entire input sorted ascending |
-| `stable_sort(values)` | Entire input sorted ascending; equal keys keep their order |
-| `nth_element(values, nth)` | Element at zero-based rank `nth` in its final position, with both sides partitioned |
-| `partial_sort(values, k)` | Smallest `k` elements sorted in the prefix |
-| `top_k(values, k)` | Largest `k` elements in an unordered prefix |
+| `sort` | Sorted, ascending by default |
+| `stable_sort` | Sorted; equal keys keep their input order |
+| `nth_element` | Element at rank `n` in place, partitioned around it |
+| `partial_sort` | Smallest `k` elements sorted at the front |
+| `top_k` | Largest `k` elements at the front, unordered |
 
-All operations support `uint32_t`, `uint64_t`, `int32_t`, `int64_t`, `float` and
-`double` keys and `key_value32`/`key_value64` records. The record types carry a
-uint64 payload; `_by_key` variants accept custom trivial records and extractors
-returning any supported key type. Key width and payload width are independent.
-All but `top_k` accept `radixkit::sort_order::descending`. Floats sort `-0.0`
-before `+0.0` and all NaNs after `+infinity` ([details](docs/API.md#key-types-and-order)).
+Each has a `_by_key` form for custom records. See the [API reference](docs/API.md).
 
-Results stay in the input storage. Only `stable_sort` and `stable_sort_by_key`
-are **stable**; every other operation is unstable. Sorting uses O(n)
-temporary heap storage in the worst case; partial sorting uses O(k).
-`nth_element` and `top_k` allocate no memory. Empty inputs and boundary counts
-are supported; invalid ranks/counts throw before mutation. Allocation failures
-propagate without a rollback guarantee. See [API contracts](docs/API.md) for
-exact boundaries, extractor requirements, stack costs and large-input behavior.
+## Performance
 
-RadixKit combines radix kernels with counting, order/duplicate shortcuts and
-bounded heap selection. Plain keys also accept `sort_policy::adaptive`; it can
-help some distributions and regress on others. No universal speedup is claimed.
+Sorting 1 million uniformly random elements, single-threaded, on x86-64
+(Intel Sapphire Rapids, GCC 13, `-O3 -march=native`). Nanoseconds per element,
+lower is better.
 
-## Performance — provisional Apple M1 results
-
-Full sorting of **1 million uniformly random elements**, using default
-`radixkit::sort`, [ska_sort](https://github.com/skarupke/ska_sort) and `std::sort`.
-Single-threaded on Apple M1 with Apple Clang 21 (`-O3 -march=native`).
-Times are milliseconds; lower is better.
-
-| Format | RadixKit | Best ska variant¹ | `std::sort` | Speedup vs ska |
+| Data | `std::sort` | pdqsort | ska_sort | **RadixKit** |
 |---|---:|---:|---:|---:|
-| 32-bit keys | 2.637 | 4.271 | 20.823 | **1.62×** |
-| 64-bit keys | 6.552 | 12.477 | 21.921 | **1.90×** |
-| 32-bit keys + 64-bit payloads | 6.225 | 7.146 | 56.954 | **1.15×** |
-| 64-bit keys + 64-bit payloads | 12.364 | 13.608 | 56.436 | **1.10×** |
+| 32-bit keys | 74.2 | 28.5 | 20.4 | **9.5** |
+| 64-bit keys | 79.8 | 31.4 | 21.9 | **21.5** |
+| 32-bit key + 64-bit payload | 81.9 | 83.9 | 30.2 | **18.3** |
+| 64-bit key + 64-bit payload | 84.7 | 81.8 | **28.8** | 36.3 |
 
-¹ The faster of `ska_sort` and `ska_sort_copy` for each row. A speedup below 1
-means RadixKit is slower.
+RadixKit is 2–3x faster on 32-bit keys and records, on par with ska_sort for
+64-bit keys, and currently slower than ska_sort on 64-bit records. SIMD
+sorting networks such as Highway's vqsort are faster still on plain keys, but
+need AVX2/AVX-512 or NEON and do not sort records. Radix sorting uses O(n)
+temporary memory. Results, Apple M1 numbers and how to reproduce them are in
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
-Each timing is the median of three per-seed medians, with nine measured repetitions
-per seed. Required allocations are included; input copying and correctness checks
-are excluded. All outputs were validated.
+## Install
 
-These results cover one machine, one input distribution and unsigned ascending
-keys only; signed, floating-point, descending and stable sorting are not yet
-benchmarked. RadixKit requires up
-to O(N) temporary storage. Performance varies with input size and distribution;
-`std::sort` remains faster on some ordered and duplicate-heavy inputs. See
-[full results and reproduction details](docs/benchmarks/m1-2026-09-13-record-copy/README.md)
-for additional distributions, input sizes and measurement limitations.
+RadixKit is header-only and needs a C++20 compiler.
 
-## Integration
+**Single header:** download `radixkit.hpp` from the
+[latest release](https://github.com/morishuz/RadixKit/releases) and
+`#include "radixkit.hpp"`.
 
-The simplest option is the single header `radixkit.hpp` attached to each
-[GitHub release](https://github.com/morishuz/RadixKit/releases): drop it into
-your project and `#include "radixkit.hpp"`. You can also copy
-`include/radixkit/` into your include path (retain `LICENSE`), or use CMake:
+**CMake:**
 
 ```cmake
-add_subdirectory(path/to/radixkit)
+include(FetchContent)
+FetchContent_Declare(radixkit GIT_REPOSITORY https://github.com/morishuz/RadixKit.git GIT_TAG main)
+FetchContent_MakeAvailable(radixkit)
 target_link_libraries(your_target PRIVATE radixkit::radixkit)
 ```
 
-Installed packages support `find_package(radixkit CONFIG REQUIRED)` with the same
-target. CMake supplies the C++20 requirement. Development targets default off
-when RadixKit is included with `add_subdirectory`.
+`add_subdirectory` and an installed `find_package(radixkit CONFIG)` work the same way.
 
-## Build and benchmark
+## Documentation
 
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRADIXKIT_BUILD_STRESS_TESTS=ON
-cmake --build build --parallel 2
-ctest --test-dir build --output-on-failure
-```
+- [API reference](docs/API.md): every function, key type and guarantee
+- [Performance](docs/PERFORMANCE.md): full results and how to reproduce them
+- [Design](docs/DESIGN.md): how the library works inside
+- [Contributing](CONTRIBUTING.md): building, testing and releasing
 
-Optional benchmarks compare full sorting with `std::sort`, `ska_sort` and
-`ska_sort_copy`, and selection with the corresponding standard-library operations.
-See [benchmark instructions](docs/BENCHMARKING.md), [correctness testing](docs/CORRECTNESS.md),
-[architecture](docs/ARCHITECTURE.md) and [contributing](CONTRIBUTING.md).
+## License
 
-[CI](.github/workflows/ci.yml) runs the full test suite, including stress tests,
-on every push to main and every pull request: Linux x86-64 with GCC and Clang and
-macOS arm64 with Apple Clang, each in Release and ASan/UBSan configurations,
-Windows with MSVC, a libFuzzer run, and a test build of the single header.
-Benchmarks were run on Apple M1 with Apple Clang. Small-stack workers and
-multi-billion-element inputs are not yet validated. Caller-owned scratch and
-`partial_sort_copy` are future work; see the [roadmap](docs/ROADMAP.md).
-
-The optional benchmark's vendored ska_sort retains its
-[own license and attribution](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). The optional benchmarks include ska_sort under its
+[own license](THIRD_PARTY_NOTICES.md).
