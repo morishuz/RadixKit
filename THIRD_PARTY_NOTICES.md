@@ -1,8 +1,7 @@
 # Third-party material
 
 RadixKit project code is licensed under the [MIT License](LICENSE). Installed
-headers depend only on the C++ standard library. The original fast32 contributor
-copyright notices are retained after the project rename.
+headers depend only on the C++ standard library.
 
 The optional sorting benchmark vendors `ska_sort` by Malte Skarupke under the
 Boost Software License 1.0. Its source revision and two C++20 compatibility edits

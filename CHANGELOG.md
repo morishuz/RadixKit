@@ -22,6 +22,7 @@ Improvements:
   `radixkit::detail`; unused research parameters (alternative digit widths,
   lane counts, hash variants) removed. Kernels and thresholds are unchanged.
 - `clang-format` check in CI for headers, tests, benchmarks and examples.
+- Copyright holder renamed from "fast32 contributors" to "RadixKit contributors".
 - Single-header `radixkit.hpp` (`scripts/amalgamate.py`), tested in CI and
   attached with the source archive to GitHub releases by a tag-triggered
   workflow. `CONTRIBUTING.md` replaces `docs/RELEASE.md`; the historical 0.1.0

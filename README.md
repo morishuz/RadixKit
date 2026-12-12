@@ -124,5 +124,4 @@ multi-billion-element inputs are not yet validated. Caller-owned scratch and
 `partial_sort_copy` are future work; see the [roadmap](docs/ROADMAP.md).
 
 The optional benchmark's vendored ska_sort retains its
-[own license and attribution](THIRD_PARTY_NOTICES.md). Original fast32 contributor
-copyright notices are retained after the RadixKit rename.
+[own license and attribution](THIRD_PARTY_NOTICES.md).
