@@ -14,6 +14,13 @@ partitions, verify selected prefixes, and check the complete input permutation.
 Records have unique payload identifiers so a sorted key array alone cannot hide
 lost or mismatched payloads. Projected integer records retain their payload bits.
 
+`key_types_test` covers int32/int64/float/double/uint32/uint64 keys in both
+orders across every operation, IEEE special values (signed zeros, infinities,
+NaNs of both signs and several payloads, subnormals), and exact-sequence
+comparison of `stable_sort`/`stable_sort_by_key` against `std::stable_sort` on
+heavily duplicated records. Its references use independently written
+comparators, not the library's key encoding.
+
 Coverage includes exhaustive tiny arrays, empty/no-op/out-of-range boundaries,
 all active-digit combinations, sparse keys, duplicates, adversarial samples,
 radix/heap cutoff boundaries and heap-budget fallback. Allocation injection

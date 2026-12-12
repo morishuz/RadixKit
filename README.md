@@ -1,7 +1,7 @@
 ![RadixKit — Integer sorting and selection](assets/radixkit-social.png)
 
-Header-only C++20 sorting and selection for **unsigned 32-bit and 64-bit integers**
-and records with payloads. [MIT licensed](LICENSE); the library depends only on
+Header-only C++20 sorting and selection for **32-bit and 64-bit unsigned and signed
+integers, `float` and `double`**, and records with payloads. [MIT licensed](LICENSE); the library depends only on
 the C++ standard library.
 
 ```cpp
@@ -14,6 +14,10 @@ radixkit::top_k(values, 3);       // Three largest values in the prefix, unorder
 
 std::vector<radixkit::key_value64> rows{{9, 100}, {2, 200}, {9, 300}};
 radixkit::sort(rows);             // Ascending keys, with payloads preserved
+
+std::vector<double> scores{0.5, -2.0, 7.25};
+radixkit::sort(scores, radixkit::sort_order::descending);   // 7.25, 0.5, -2.0
+radixkit::stable_sort(rows);      // Equal keys keep their input order
 ```
 
 ## Operations
@@ -21,15 +25,20 @@ radixkit::sort(rows);             // Ascending keys, with payloads preserved
 | Function | Result |
 |---|---|
 | `sort(values)` | Entire input sorted ascending |
+| `stable_sort(values)` | Entire input sorted ascending; equal keys keep their order |
 | `nth_element(values, nth)` | Element at zero-based rank `nth` in its final position, with both sides partitioned |
 | `partial_sort(values, k)` | Smallest `k` elements sorted in the prefix |
 | `top_k(values, k)` | Largest `k` elements in an unordered prefix |
 
-All four support uint32/uint64 keys and `key_value32`/`key_value64` records.
-The record types carry a uint64 payload; `_by_key` variants accept custom trivial
-records and key extractors. Key width and payload width are independent.
+All operations support `uint32_t`, `uint64_t`, `int32_t`, `int64_t`, `float` and
+`double` keys and `key_value32`/`key_value64` records. The record types carry a
+uint64 payload; `_by_key` variants accept custom trivial records and extractors
+returning any supported key type. Key width and payload width are independent.
+All but `top_k` accept `radixkit::sort_order::descending`. Floats sort `-0.0`
+before `+0.0` and all NaNs after `+infinity` ([details](docs/API.md#key-types-and-order)).
 
-Results stay in the input storage. Operations are **unstable**. Sorting uses O(n)
+Results stay in the input storage. Only `stable_sort` and `stable_sort_by_key`
+are **stable**; every other operation is unstable. Sorting uses O(n)
 temporary heap storage in the worst case; partial sorting uses O(k).
 `nth_element` and `top_k` allocate no memory. Empty inputs and boundary counts
 are supported; invalid ranks/counts throw before mutation. Allocation failures
@@ -95,7 +104,9 @@ See [benchmark instructions](docs/BENCHMARKING.md), [correctness testing](docs/C
 
 Executed validation currently focuses on Apple M1/Apple Clang. Other platforms,
 small-stack workers and multi-billion-element inputs are not yet validated.
-Stable sorting, caller-owned scratch and `partial_sort_copy` are future work.
+Caller-owned scratch and `partial_sort_copy` are future work. The timings above
+cover unsigned keys only; signed, floating-point, descending and stable sorting
+are not yet benchmarked.
 
 `python3 scripts/package_release.py` builds a reproducible source archive.
 The optional benchmark's vendored ska_sort retains its
