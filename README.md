@@ -88,7 +88,10 @@ for additional distributions, input sizes and measurement limitations.
 
 ## Integration
 
-Copy `include/radixkit/` into your include path and retain `LICENSE`, or use CMake:
+The simplest option is the single header `radixkit.hpp` attached to each
+[GitHub release](https://github.com/morishuz/RadixKit/releases): drop it into
+your project and `#include "radixkit.hpp"`. You can also copy
+`include/radixkit/` into your include path (retain `LICENSE`), or use CMake:
 
 ```cmake
 add_subdirectory(path/to/radixkit)
@@ -110,16 +113,15 @@ ctest --test-dir build --output-on-failure
 Optional benchmarks compare full sorting with `std::sort`, `ska_sort` and
 `ska_sort_copy`, and selection with the corresponding standard-library operations.
 See [benchmark instructions](docs/BENCHMARKING.md), [correctness testing](docs/CORRECTNESS.md),
-[architecture](docs/ARCHITECTURE.md) and the [release audit](docs/PUBLIC_RELEASE_AUDIT.md).
+[architecture](docs/ARCHITECTURE.md) and [contributing](CONTRIBUTING.md).
 
-[CI](.github/workflows/ci.yml) builds and runs the full test suite, including
-stress tests, on Linux x86-64 with GCC and Clang, in Release and ASan/UBSan
-configurations, for every push to main and every pull request. Benchmarks were
-run on Apple M1 with Apple Clang. Windows/MSVC, small-stack workers and
+[CI](.github/workflows/ci.yml) runs the full test suite, including stress tests,
+on every push to main and every pull request: Linux x86-64 with GCC and Clang and
+macOS arm64 with Apple Clang, each in Release and ASan/UBSan configurations,
+Windows with MSVC, a libFuzzer run, and a test build of the single header.
+Benchmarks were run on Apple M1 with Apple Clang. Small-stack workers and
 multi-billion-element inputs are not yet validated. Caller-owned scratch and
 `partial_sort_copy` are future work; see the [roadmap](docs/ROADMAP.md).
 
-`python3 scripts/package_release.py` builds a reproducible source archive.
 The optional benchmark's vendored ska_sort retains its
-[own license and attribution](THIRD_PARTY_NOTICES.md). Original fast32 contributor
-copyright notices are retained after the RadixKit rename.
+[own license and attribution](THIRD_PARTY_NOTICES.md).

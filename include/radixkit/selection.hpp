@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 fast32 contributors
+// Copyright (c) 2026 RadixKit contributors
 #pragma once
 #include "sort.hpp"
 #include "detail/select.hpp"

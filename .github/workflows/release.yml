@@ -1,0 +1,31 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 publishes a GitHub release with the single
+# header and the deterministic source archive attached.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches the version macros
+        run: |
+          version=$(sed -nE 's/^#define RADIXKIT_VERSION_(MAJOR|MINOR|PATCH) ([0-9]+)/\2/p' include/radixkit/types.hpp | paste -sd.)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
+      - name: Build and check the single header
+        run: CXX=g++ python3 scripts/amalgamate.py --check --output build-dist/radixkit.hpp
+      - name: Build the source archive
+        run: python3 scripts/package_release.py --output build-dist/radixkit-source.tar.gz
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          --title "RadixKit $GITHUB_REF_NAME"
+          build-dist/radixkit.hpp build-dist/radixkit-source.tar.gz

@@ -5,13 +5,13 @@ The core API is implemented: `sort`, `stable_sort`, `nth_element`,
 int32/int64 or float/double, in ascending or descending order, through
 order-preserving bit transforms onto the existing unsigned kernels.
 `stable_sort` and `stable_sort_by_key` reuse the stable LSD kernel. MIT licensing,
-packaging, reproducible correctness tests and Linux x86-64 CI (GCC and Clang,
-Release and ASan/UBSan) are in place. See [API](API.md).
+packaging, a single-header release, fuzzing and CI on Linux (GCC, Clang),
+macOS (Apple Clang) and Windows (MSVC) are in place. See [API](API.md).
 
 Next priorities:
 
-- Extend validation beyond Apple M1 and Linux x86-64 GCC/Clang: Windows/MSVC,
-  ARM Linux and MSan.
+- Extend validation to ARM Linux and MSan.
+- Package ports for vcpkg and Conan.
 - Publish x86 benchmark results; current timings cover Apple M1 only.
 - Broaden selection benchmarks across sizes, distributions and payload widths.
 - Consider reusable caller-owned scratch with precise size/alignment/overlap and
@@ -27,4 +27,4 @@ custom NaN placement stay out. Keep strings, arbitrary comparators, internal thr
 integration with databases outside the core. Preserve research candidates outside
 installed headers and require measured advantages before changing defaults.
 
-See the [release audit](PUBLIC_RELEASE_AUDIT.md) for current validation limits.
+See [correctness validation](CORRECTNESS.md) for current validation limits.

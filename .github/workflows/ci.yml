@@ -131,3 +131,5 @@ jobs:
         run: python3 scripts/check_package.py
       - name: Audit release tree
         run: python3 scripts/audit_release.py
+      - name: Build and test the single header
+        run: CXX=g++ python3 scripts/amalgamate.py --check
