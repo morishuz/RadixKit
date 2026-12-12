@@ -9,12 +9,16 @@ ctest --test-dir build-check --output-on-failure
 ./build-check/radixkit_adaptive_stress --seed 2026091104 --cases 2000 --max-size 65537
 ```
 
+All suites live in one binary, `radixkit_tests`, built from `tests/*_test.cpp`
+with shared reference helpers in `tests/support.hpp`. Each suite is its own
+ctest entry; run one directly with `./build-check/radixkit_tests key_types`.
+
 Tests compare against full `std::sort` references, check both nth-element
 partitions, verify selected prefixes, and check the complete input permutation.
 Records have unique payload identifiers so a sorted key array alone cannot hide
 lost or mismatched payloads. Projected integer records retain their payload bits.
 
-`key_types_test` covers int32/int64/float/double/uint32/uint64 keys in both
+The `key_types` suite covers int32/int64/float/double/uint32/uint64 keys in both
 orders across every operation, IEEE special values (signed zeros, infinities,
 NaNs of both signs and several payloads, subnormals), and exact-sequence
 comparison of `stable_sort`/`stable_sort_by_key` against `std::stable_sort` on
@@ -40,15 +44,28 @@ Recent sanitizer runtimes enable stack-use-after-return detection by default,
 which makes the selection test's reference sorts many times slower (over
 14 minutes instead of about 20 seconds with GCC 13); the option above disables it.
 
+`tests/fuzz/fuzz_operations.cpp` is a libFuzzer differential target over every
+operation, key type and order, for plain keys and for records with projections
+(checking stability and that records are moved, not rebuilt). The
+`fuzz_smoke` suite runs it on seeded inputs in every build; CI also fuzzes for
+two minutes with Clang:
+
+```sh
+cmake -S . -B build-fuzz -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release \
+  -DRADIXKIT_BUILD_FUZZERS=ON
+cmake --build build-fuzz --target radixkit_fuzz
+./build-fuzz/radixkit_fuzz -max_total_time=600 -max_len=65536 corpus/
+```
+
 `python3 scripts/check_adaptive_mutations.py` optionally checks that the stress
 oracle catches three deliberately broken copies in an ignored build directory.
 It does not edit the installed/library sources. `scripts/check_package.py`
 checks both relocated installation and add_subdirectory consumers.
 
-Tests reduce risk; they are not a proof of correctness. Executed validation
-covers Apple M1/Apple Clang, and CI (`.github/workflows/ci.yml`) runs the
-Release and ASan/UBSan suites on Linux x86-64 with GCC/libstdc++ and Clang.
-Windows, MSan,
+Tests reduce risk; they are not a proof of correctness. CI (`.github/workflows/ci.yml`)
+runs the Release and ASan/UBSan suites on Linux x86-64 with GCC/libstdc++ and
+Clang and on macOS arm64 with Apple Clang, a Release suite on Windows with MSVC,
+and the fuzzer. MSan,
 small-stack workers and arrays above UINT32_MAX elements remain unvalidated.
 Extractor determinism and non-mutation are caller preconditions, as explained in
 [the API contract](API.md).

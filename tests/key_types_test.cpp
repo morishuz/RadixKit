@@ -14,6 +14,9 @@
 #include <span>
 #include <string>
 #include <vector>
+#include "support.hpp"
+
+namespace {
 
 namespace {
 int failures = 0;
@@ -23,71 +26,47 @@ void check(bool ok, const std::string& what) {
     if (!ok && failures++ < 20) std::cerr << "FAIL: " << what << '\n';
 }
 
-// Documented order: integers numerically; floats by IEEE value with
-// -0.0 before +0.0 and every NaN after +infinity (NaNs equivalent).
-template<class T> bool asc_less(T a, T b) {
-    if constexpr (std::is_floating_point_v<T>) {
-        if (std::isnan(a)) return false;
-        if (std::isnan(b)) return true;
-        if (a == b) return std::signbit(a) && !std::signbit(b);
-        return a < b;
-    } else {
-        return a < b;
-    }
-}
-template<class T> bool less(T a, T b, radixkit::sort_order order) {
+using namespace radixkit_test;
+
+template<class T>
+bool less(T a, T b, radixkit::sort_order order) {
     return order == radixkit::sort_order::ascending ? asc_less(a, b) : asc_less(b, a);
 }
-template<class T> bool equivalent(T a, T b) { return !asc_less(a, b) && !asc_less(b, a); }
-template<class T> auto bits(T v) {
-    using U = std::conditional_t<sizeof(T) == 4, std::uint32_t, std::uint64_t>;
-    return std::bit_cast<U>(v);
-}
-template<class T> bool same_bits(const std::vector<T>& a, const std::vector<T>& b) {
-    return a.size() == b.size() &&
-           std::equal(a.begin(), a.end(), b.begin(), [](T x, T y) { return bits(x) == bits(y); });
-}
-template<class T> bool same_multiset(std::vector<T> a, std::vector<T> b) {
-    auto by_bits = [](T x, T y) { return bits(x) < bits(y); };
-    std::sort(a.begin(), a.end(), by_bits);
-    std::sort(b.begin(), b.end(), by_bits);
-    return same_bits(a, b);
-}
 
-template<class T> std::vector<T> specials() {
-    if constexpr (std::is_floating_point_v<T>) {
-        using L = std::numeric_limits<T>;
-        using U = decltype(bits(T{}));
-        constexpr U sign = U{1} << (sizeof(U) * 8 - 1);
-        const auto qnan = L::quiet_NaN();
-        return {T(0), -T(0), T(1), T(-1), L::infinity(), -L::infinity(), qnan, -qnan,
-                std::bit_cast<T>(bits(qnan) | 1), std::bit_cast<T>(bits(qnan) | sign | 3),
-                L::signaling_NaN(), L::min(), -L::min(), L::denorm_min(), -L::denorm_min(),
-                L::max(), L::lowest(), T(0.5), T(-0.5)};
-    } else {
-        using L = std::numeric_limits<T>;
-        return {T(0), T(1), T(-1), L::min(), L::max(), T(L::min() + 1), T(L::max() - 1)};
-    }
-}
-
-template<class T> std::vector<T> make_input(std::size_t n, int pattern, std::mt19937_64& rng) {
+template<class T>
+std::vector<T> make_input(std::size_t n, int pattern, std::mt19937_64& rng) {
     std::vector<T> v(n);
     const auto sp = specials<T>();
     for (std::size_t i = 0; i < n; ++i) {
         const auto r = rng();
         if constexpr (std::is_floating_point_v<T>) {
             switch (pattern) {
-            case 0: v[i] = std::bit_cast<T>(static_cast<decltype(bits(T{}))>(r)); break; // any bits
-            case 1: v[i] = T(std::int64_t(r % 2001) - 1000) / T(8); break;               // duplicates
-            case 2: v[i] = sp[r % sp.size()]; break;
-            default: v[i] = T(std::ldexp(double(std::int64_t(r % 2000001) - 1000000), int(r >> 58) - 40));
+            case 0:
+                v[i] = std::bit_cast<T>(static_cast<decltype(bits(T{}))>(r));
+                break; // any bits
+            case 1:
+                v[i] = T(std::int64_t(r % 2001) - 1000) / T(8);
+                break; // duplicates
+            case 2:
+                v[i] = sp[r % sp.size()];
+                break;
+            default:
+                v[i] =
+                    T(std::ldexp(double(std::int64_t(r % 2000001) - 1000000), int(r >> 58) - 40));
             }
         } else {
             switch (pattern) {
-            case 0: v[i] = static_cast<T>(r); break;
-            case 1: v[i] = static_cast<T>(std::int64_t(r % 61) - 30); break;
-            case 2: v[i] = sp[r % sp.size()]; break;
-            default: v[i] = static_cast<T>(std::int64_t(i) - std::int64_t(n / 2)); // ordered
+            case 0:
+                v[i] = static_cast<T>(r);
+                break;
+            case 1:
+                v[i] = static_cast<T>(std::int64_t(r % 61) - 30);
+                break;
+            case 2:
+                v[i] = sp[r % sp.size()];
+                break;
+            default:
+                v[i] = static_cast<T>(std::int64_t(i) - std::int64_t(n / 2)); // ordered
             }
         }
     }
@@ -104,15 +83,18 @@ void check_selection(const std::vector<T>& input, const std::vector<T>& expected
             auto v = input;
             radixkit::partial_sort(v, k, order);
             bool ok = same_multiset(v, input);
-            for (std::size_t i = 0; i < k; ++i) ok &= equivalent(v[i], expected[i]);
+            for (std::size_t i = 0; i < k; ++i)
+                ok &= equivalent(v[i], expected[i]);
             check(ok, tag + " partial_sort k=" + std::to_string(k));
         }
         if (k < n) {
             auto v = input;
             radixkit::nth_element(v, k, order);
             bool ok = same_multiset(v, input) && equivalent(v[k], expected[k]);
-            for (std::size_t i = 0; i < k; ++i) ok &= !less(v[k], v[i], order);
-            for (std::size_t i = k + 1; i < n; ++i) ok &= !less(v[i], v[k], order);
+            for (std::size_t i = 0; i < k; ++i)
+                ok &= !less(v[k], v[i], order);
+            for (std::size_t i = k + 1; i < n; ++i)
+                ok &= !less(v[i], v[k], order);
             check(ok, tag + " nth_element k=" + std::to_string(k));
         }
         if (order == radixkit::sort_order::ascending) {
@@ -120,35 +102,43 @@ void check_selection(const std::vector<T>& input, const std::vector<T>& expected
             radixkit::top_k(v, k);
             bool ok = same_multiset(v, input);
             std::sort(v.begin(), v.begin() + k, asc_less<T>);
-            for (std::size_t i = 0; i < k; ++i) ok &= equivalent(v[i], expected[n - k + i]);
+            for (std::size_t i = 0; i < k; ++i)
+                ok &= equivalent(v[i], expected[n - k + i]);
             check(ok, tag + " top_k k=" + std::to_string(k));
         }
     }
 }
 
-template<class T> void plain_keys(const char* name) {
+template<class T>
+void plain_keys(const char* name) {
     std::mt19937_64 rng(2026121201);
     for (std::size_t n : {0, 1, 2, 7, 127, 128, 129, 1000, 4097, 40000, 70001}) {
         for (int pattern = 0; pattern < 4; ++pattern) {
             const auto input = make_input<T>(n, pattern, rng);
             for (auto order : {radixkit::sort_order::ascending, radixkit::sort_order::descending}) {
-                const std::string tag = std::string(name) + " n=" + std::to_string(n) + " p=" +
-                    std::to_string(pattern) + (order == radixkit::sort_order::ascending ? " asc" : " desc");
+                const std::string tag =
+                    std::string(name) + " n=" + std::to_string(n) +
+                    " p=" + std::to_string(pattern) +
+                    (order == radixkit::sort_order::ascending ? " asc" : " desc");
                 auto expected = input;
                 std::stable_sort(expected.begin(), expected.end(),
                                  [&](T a, T b) { return less(a, b, order); });
                 auto v = input;
-                if (order == radixkit::sort_order::ascending) radixkit::sort(v);
-                else radixkit::sort(v, order);
+                if (order == radixkit::sort_order::ascending)
+                    radixkit::sort(v);
+                else
+                    radixkit::sort(v, order);
                 bool ok = same_multiset(v, input);
-                for (std::size_t i = 0; i < n; ++i) ok &= equivalent(v[i], expected[i]);
+                for (std::size_t i = 0; i < n; ++i)
+                    ok &= equivalent(v[i], expected[i]);
                 check(ok, tag + " sort");
                 v = input;
                 radixkit::stable_sort(v, order);
                 check(same_bits(v, expected), tag + " stable_sort");
                 check_selection(input, expected, order, tag);
                 if constexpr (std::is_integral_v<T>) {
-                    for (auto policy : {radixkit::sort_policy::radix, radixkit::sort_policy::adaptive}) {
+                    for (auto policy :
+                         {radixkit::sort_policy::radix, radixkit::sort_policy::adaptive}) {
                         v = input;
                         radixkit::sort(v, policy);
                         auto asc = input;
@@ -162,7 +152,8 @@ template<class T> void plain_keys(const char* name) {
 }
 
 // Exact positions of the IEEE special values.
-template<class T> void float_order(const char* name) {
+template<class T>
+void float_order(const char* name) {
     using L = std::numeric_limits<T>;
     const T nan = L::quiet_NaN();
     std::vector<T> v{nan, T(1), -T(0), L::infinity(), -nan, T(0), -L::infinity(), T(-1)};
@@ -173,7 +164,8 @@ template<class T> void float_order(const char* name) {
     check(ok, std::string(name) + " special-value ascending order");
     radixkit::sort(v, radixkit::sort_order::descending);
     ok = std::isnan(v[0]) && std::isnan(v[1]);
-    for (std::size_t i = 0; i < 6; ++i) ok &= bits(v[2 + i]) == bits(head[5 - i]);
+    for (std::size_t i = 0; i < 6; ++i)
+        ok &= bits(v[2 + i]) == bits(head[5 - i]);
     check(ok, std::string(name) + " special-value descending order");
 }
 
@@ -192,16 +184,25 @@ struct record {
     }
 };
 
-template<class T, class Key> void records(const char* name, Key key) {
+template<class T, class Key>
+void records(const char* name, Key key) {
     std::mt19937_64 rng(77);
     for (std::size_t n : {0, 1, 100, 127, 128, 129, 5000, 70001}) {
         std::vector<record> input(n);
         for (std::size_t i = 0; i < n; ++i) {
             const auto r = rng();
             const auto small = std::int64_t(r % 9) - 4; // Heavy duplication tests stability.
-            input[i] = {std::int32_t(small), small, float(small) * 0.5f, double(small) * 0.25,
-                        std::uint32_t(r % 5), (r % 7) << 40, i};
-            if (r % 97 == 0) { input[i].f32 = -0.0f; input[i].f64 = -0.0; }
+            input[i] = {std::int32_t(small),
+                        small,
+                        float(small) * 0.5f,
+                        double(small) * 0.25,
+                        std::uint32_t(r % 5),
+                        (r % 7) << 40,
+                        i};
+            if (r % 97 == 0) {
+                input[i].f32 = -0.0f;
+                input[i].f64 = -0.0;
+            }
             if (r % 101 == 0) {
                 input[i].f32 = std::numeric_limits<float>::quiet_NaN();
                 input[i].f64 = -std::numeric_limits<double>::quiet_NaN();
@@ -209,8 +210,10 @@ template<class T, class Key> void records(const char* name, Key key) {
         }
         for (auto order : {radixkit::sort_order::ascending, radixkit::sort_order::descending}) {
             const std::string tag = std::string(name) + " records n=" + std::to_string(n) +
-                (order == radixkit::sort_order::ascending ? " asc" : " desc");
-            auto cmp = [&](const record& a, const record& b) { return less<T>(key(a), key(b), order); };
+                                    (order == radixkit::sort_order::ascending ? " asc" : " desc");
+            auto cmp = [&](const record& a, const record& b) {
+                return less<T>(key(a), key(b), order);
+            };
             auto expected = input;
             std::stable_sort(expected.begin(), expected.end(), cmp);
             auto v = input;
@@ -227,8 +230,10 @@ template<class T, class Key> void records(const char* name, Key key) {
                 v = input;
                 radixkit::nth_element_by_key(std::span(v), k, key, order);
                 ok = true;
-                for (std::size_t i = 0; i < k; ++i) ok &= !cmp(v[k], v[i]);
-                for (std::size_t i = k + 1; i < n; ++i) ok &= !cmp(v[i], v[k]);
+                for (std::size_t i = 0; i < k; ++i)
+                    ok &= !cmp(v[k], v[i]);
+                for (std::size_t i = k + 1; i < n; ++i)
+                    ok &= !cmp(v[i], v[k]);
                 ok &= equivalent<T>(key(v[k]), key(expected[k]));
                 std::sort(v.begin(), v.end(), by_id);
                 ok &= v == input;
@@ -237,17 +242,20 @@ template<class T, class Key> void records(const char* name, Key key) {
             v = input;
             radixkit::partial_sort_by_key(std::span(v), k, key, order);
             ok = std::is_sorted(v.begin(), v.begin() + k, cmp);
-            for (std::size_t i = 0; i < k; ++i) ok &= equivalent<T>(key(v[i]), key(expected[i]));
+            for (std::size_t i = 0; i < k; ++i)
+                ok &= equivalent<T>(key(v[i]), key(expected[i]));
             check(ok, tag + " partial_sort_by_key");
         }
     }
 }
 
-template<class KV> void default_records(const char* name) {
+template<class KV>
+void default_records(const char* name) {
     std::mt19937_64 rng(5);
     for (std::size_t n : {50, 300, 70001}) {
         std::vector<KV> input(n);
-        for (std::size_t i = 0; i < n; ++i) input[i] = {static_cast<decltype(KV::key)>(rng() % 13), i};
+        for (std::size_t i = 0; i < n; ++i)
+            input[i] = {static_cast<decltype(KV::key)>(rng() % 13), i};
         for (auto order : {radixkit::sort_order::ascending, radixkit::sort_order::descending}) {
             auto cmp = [&](const KV& a, const KV& b) {
                 return order == radixkit::sort_order::ascending ? a.key < b.key : b.key < a.key;
@@ -265,7 +273,7 @@ template<class KV> void default_records(const char* name) {
 }
 } // namespace
 
-int main() {
+RADIXKIT_TEST_SUITE(key_types) {
     plain_keys<std::int32_t>("int32");
     plain_keys<std::int64_t>("int64");
     plain_keys<float>("float");
@@ -297,4 +305,6 @@ int main() {
         return 1;
     }
     std::cout << "Passed " << checks << " key-type and stable-sort checks\n";
+    return 0;
 }
+} // namespace
