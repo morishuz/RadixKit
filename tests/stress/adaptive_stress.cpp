@@ -42,7 +42,7 @@ struct Config {
     bool exhaustive=false;
 };
 struct Totals { std::uint64_t cases=0, checks=0, elements=0, u32=0, u64=0;
-    std::array<std::uint64_t,std::size(families)> families{}; };
+    std::array<std::uint64_t,std::size(families)> family_counts{}; };
 Config config;
 Totals totals;
 std::uint64_t current_index=0;
@@ -212,7 +212,7 @@ template<class T> void one(std::uint64_t index) {
             ++totals.checks;
         }
     }
-    ++totals.cases;++totals.families[(index/2)%std::size(families)];
+    ++totals.cases;++totals.family_counts[(index/2)%std::size(families)];
     if constexpr(sizeof(T)==4)++totals.u32;else ++totals.u64;
 }
 template<class T> void exhaustive() {
@@ -277,6 +277,6 @@ int main(int argc,char**argv) {try {
         if(elapsed()-last>=10){progress(elapsed());last=elapsed();}
     }
     progress(elapsed());
-    for(unsigned f=0;f<std::size(families);++f)std::cout<<families[f]<<'='<<totals.families[f]<<'\n';
+    for(unsigned f=0;f<std::size(families);++f)std::cout<<families[f]<<'='<<totals.family_counts[f]<<'\n';
     std::cout<<"PASS\n";
 }catch(const std::exception&e){std::cerr<<"FAIL seed="<<config.seed<<" case="<<current_index<<" stage="<<current_stage<<": "<<e.what()<<'\n';return 1;}}
