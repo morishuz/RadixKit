@@ -55,12 +55,12 @@ if(RADIXKIT_BUILD_TESTS)
   enable_testing()
   # One binary holds every suite; ctest runs each suite as its own test.
   set(radixkit_suites api sort sort64 sort64_adaptive adaptive_policy key_types selection top_k
-      fuzz_smoke)
+      fuzz_smoke shortcuts)
   radixkit_executable(radixkit_tests tests/main.cpp)
   target_sources(radixkit_tests PRIVATE
     tests/api_test.cpp tests/sort_test.cpp tests/sort64_test.cpp tests/sort64_adaptive_test.cpp
     tests/adaptive_policy_test.cpp tests/key_types_test.cpp tests/selection_test.cpp
-    tests/topk_test.cpp tests/fuzz_smoke_test.cpp tests/fuzz/fuzz_operations.cpp)
+    tests/topk_test.cpp tests/shortcut_test.cpp tests/fuzz_smoke_test.cpp tests/fuzz/fuzz_operations.cpp)
   foreach(suite IN LISTS radixkit_suites)
     add_test(NAME radixkit_${suite} COMMAND radixkit_tests ${suite})
   endforeach()
