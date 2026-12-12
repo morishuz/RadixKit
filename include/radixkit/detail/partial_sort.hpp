@@ -8,7 +8,7 @@ namespace radixkit::detail {
 // The public boundary has already checked k <= size. Keep the measured tiny-heap
 // strategy here, beside selection + prefix-sort composition, rather than in APIs.
 template<class Record, class Key>
-    requires key_projection<Record, Key>
+    requires encoded_projection<Record, Key>
 inline void partial_sort_projected(std::span<Record> values, std::size_t k, Key& key) {
     if (!k) return;
     // A tiny heap avoids radix histogram/partition overhead for small prefixes.

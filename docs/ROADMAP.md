@@ -1,7 +1,10 @@
 # Library roadmap
 
 The initial four-operation API is implemented: `sort`, `nth_element`,
-`partial_sort` and `top_k` support uint32/uint64 keys and records. MIT licensing,
+`partial_sort` and `top_k` support keys and records. Keys may be uint32/uint64,
+int32/int64 or float/double, in ascending or descending order, through
+order-preserving bit transforms onto the existing unsigned kernels.
+`stable_sort` and `stable_sort_by_key` reuse the stable LSD kernel. MIT licensing,
 packaging and reproducible correctness tests are in place. See [API](API.md).
 The legacy uint32 `topk` entry point is preserved.
 
@@ -11,10 +14,14 @@ Next priorities:
 - Broaden selection benchmarks across sizes, distributions and payload widths.
 - Consider reusable caller-owned scratch with precise size/alignment/overlap and
   exception contracts, if allocation measurements justify the added API surface.
-- Consider `stable_sort` and `partial_sort_copy` as separate additions with their
-  own correctness and performance validation.
+- Consider `partial_sort_copy` as a separate addition with its own correctness
+  and performance validation.
+- Benchmark signed, floating-point, descending and stable sorting; no
+  performance claims are made for them yet.
 
-Keep strings, floating-point keys, arbitrary comparators, internal threading and
+Floating-point keys are supported only as IEEE 754 binary32/binary64 with the
+fixed total order in the [API](API.md#key-types-and-order); `long double` and
+custom NaN placement stay out. Keep strings, arbitrary comparators, internal threading and
 integration with databases outside the core. Preserve research candidates outside
 installed headers and require measured advantages before changing defaults.
 
