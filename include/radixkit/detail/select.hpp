@@ -39,12 +39,17 @@ bool select_heap_end(Iterator first, Iterator last, std::size_t count, Less less
     return true;
 }
 
+// Bounded heap selection beats radix selection while the selected end holds at
+// most 1/heap_selection_ratio of the input: on random input a heap of k
+// records sees about k*ln(n/k) replacements, well inside its budget.
+inline constexpr std::size_t heap_selection_ratio = 1024;
+
 // Keep the nth-only frontend separate so prefix selection and the radix kernel
 // retain their existing control flow. The caller falls back on a false result.
 template<class Record, class Key>
 bool select_near_end(std::span<Record> values, std::size_t rank, Key& key) {
     const auto count = std::min(rank, values.size() - 1 - rank) + 1;
-    if (count <= 1 || count > 64 || count > values.size() / 1024) return false;
+    if (count <= 1 || count > values.size() / heap_selection_ratio) return false;
     auto less = [&](const Record& a, const Record& b) { return key(a) < key(b); };
     return rank < values.size() / 2
                ? select_heap_end(values.begin(), values.end(), count, less)
@@ -129,14 +134,26 @@ template<class Record, class Key>
     requires encoded_projection<Record, Key>
 void partial_sort_projected(std::span<Record> values, std::size_t k, Key& key) {
     if (!k) return;
-    // A tiny heap avoids radix histogram/partition overhead for small prefixes.
-    if (k <= 32 && k != values.size()) {
-        std::partial_sort(values.begin(), values.begin() + k, values.end(),
-                          [&](const Record& a, const Record& b) { return key(a) < key(b); });
-        return;
-    }
     auto prefix = values.first(k);
-    if (k != values.size()) radix_select<selection_mode::smallest_prefix>(values, k - 1, key);
+    // A bounded heap avoids radix histogram/partition passes for small prefixes.
+    if (k != values.size() &&
+        !(k <= values.size() / heap_selection_ratio &&
+          select_heap_end(values.begin(), values.end(), k,
+                          [&](const Record& a, const Record& b) { return key(a) < key(b); })))
+        radix_select<selection_mode::smallest_prefix>(values, k - 1, key);
     sort_projected(prefix, key);
+}
+} // namespace radixkit::detail
+
+namespace radixkit::detail {
+// Moves the k largest records to the front, in unspecified order.
+template<class Record, class Key>
+    requires encoded_projection<Record, Key>
+void top_k_projected(std::span<Record> values, std::size_t k, Key& key) {
+    if (k <= values.size() / heap_selection_ratio &&
+        select_heap_end(values.begin(), values.end(), k,
+                        [&](const Record& a, const Record& b) { return key(a) > key(b); }))
+        return;
+    radix_select<selection_mode::largest_prefix>(values, k - 1, key);
 }
 } // namespace radixkit::detail

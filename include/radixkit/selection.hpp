@@ -39,7 +39,7 @@ void top_k_by_key(R&& values, std::size_t k, Key key) {
     detail::check_position(k, span.size());
     if (k && k != span.size())
         detail::with_encoded_key<Record>(key, sort_order::ascending, [&](auto&& encoded) {
-            detail::radix_select<detail::selection_mode::largest_prefix>(span, k - 1, encoded);
+            detail::top_k_projected(span, k, encoded);
         });
 }
 

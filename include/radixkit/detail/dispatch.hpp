@@ -4,25 +4,61 @@
 #include "key.hpp"
 #include "adaptive.hpp"
 #include "../types.hpp"
+#include <new>
 
 namespace radixkit::detail {
+
+// O(1) sampling, then an O(n) check only when the sample is ordered. Sorts
+// nearly ascending input by bounded insertion and reverses descending input.
+// Returns true when values are now sorted. Stable mode reverses only strictly
+// descending input, because reversing equal keys would swap their order; the
+// insertion repair moves records only past strictly greater keys, so it is
+// stable. On false, values are a permutation of the input (still stable).
+template<bool Stable, class Record, class Key>
+bool presorted_shortcut(std::span<Record> values, Key& key) {
+    const auto n = values.size();
+    if (n < 4096) return false;
+    constexpr std::size_t samples = 32;
+    const auto step = (n - 1) / (samples - 1);
+    bool ascending = true, descending = true;
+    auto previous = key(values[0]);
+    for (std::size_t i = 1; i < samples; ++i) {
+        const auto current = key(values[i == samples - 1 ? n - 1 : i * step]);
+        ascending &= previous <= current;
+        descending &= previous >= current;
+        previous = current;
+    }
+    if (ascending) return bounded_order_repair(values, key, false);
+    if (!descending) return false;
+    if constexpr (Stable) {
+        for (std::size_t i = 1; i < n; ++i)
+            if (!(key(values[i - 1]) > key(values[i]))) return false;
+    } else if (!bounded_order_repair(values, key, true)) {
+        return false;
+    }
+    std::reverse(values.begin(), values.end());
+    return true;
+}
 
 // Full sorting and prefix sorting enter through the same dispatcher. Only plain
 // keys with our identity extractor may use the key-only champion/reconstruction.
 template<class Record, class Key>
     requires encoded_projection<Record, std::remove_reference_t<Key>>
 void sort_projected(std::span<Record> values, Key&& key) {
+    using KeyType = std::remove_cvref_t<decltype(key(std::declval<const Record&>()))>;
     if constexpr (unsigned_key<Record> && std::same_as<std::remove_cvref_t<Key>, default_key>) {
-        if constexpr (std::same_as<Record, std::uint32_t>)
-            scatter_radix_sort(values);
-        else
+        if constexpr (std::same_as<Record, std::uint32_t>) {
+            if (!presorted_shortcut<false>(values, key)) scatter_radix_sort(values);
+        } else {
             adaptive_sort(values, identity_key{});
+        }
     } else {
-        using KeyType = std::remove_cvref_t<decltype(key(std::declval<const Record&>()))>;
-        if constexpr (std::same_as<KeyType, std::uint32_t>)
-            radix64_sort(values, key);
-        else
+        // The 64-bit adaptive front end has its own order checks.
+        if constexpr (std::same_as<KeyType, std::uint32_t>) {
+            if (!presorted_shortcut<false>(values, key)) radix64_sort(values, key);
+        } else {
             adaptive_sort(values, key);
+        }
     }
 }
 
@@ -51,7 +87,7 @@ void stable_sort_projected(std::span<Record> values, Key&& key) {
                          [&](const Record& a, const Record& b) { return key(a) < key(b); });
         return;
     }
-    radix64_sort(values, key);
+    if (!presorted_shortcut<true>(values, key)) radix64_sort(values, key);
 }
 
 // Integer keys whose order differs from unsigned order are rewritten in place
@@ -85,6 +121,54 @@ void with_unsigned_image(std::span<T> values, sort_order order, F&& f) {
     f(image);
 }
 
+// Plain floats are rewritten in place as their unsigned order images, so they
+// reach the same key-only kernels as unsigned keys instead of decoding a key on
+// every access. NaNs have no single image position, so they are first moved
+// (stably) to the end, or the front for descending order, and left untouched.
+// Placement new turns each float into an unsigned object of the same size and
+// back, so the kernels never read a float through an integer lvalue. Equal
+// non-NaN images are bit-identical floats, so stability is implied. The guard
+// restores the caller's floats even when the kernel throws bad_alloc.
+template<floating_key T, class F>
+void with_float_image(std::span<T> values, sort_order order, F&& f) {
+    using codec = key_codec<T>;
+    using U = typename codec::bits;
+    static_assert(sizeof(U) == sizeof(T) && alignof(U) == alignof(T));
+    const bool descending = order == sort_order::descending;
+    const auto is_nan = [](T v) { return v != v; };
+    std::size_t nans = 0;
+    for (const auto v : values)
+        nans += is_nan(v);
+    if (nans) {
+        if (descending)
+            std::stable_partition(values.begin(), values.end(), is_nan);
+        else
+            std::stable_partition(values.begin(), values.end(), [&](T v) { return !is_nan(v); });
+    }
+    auto numbers = descending ? values.subspan(nans) : values.first(values.size() - nans);
+    const U invert = descending ? ~U{0} : U{0};
+    for (auto& v : numbers) {
+        const auto b = std::bit_cast<U>(v);
+        ::new (static_cast<void*>(&v))
+            U(static_cast<U>(((b & codec::sign) ? ~b : (b | codec::sign)) ^ invert));
+    }
+    auto* image = std::launder(reinterpret_cast<U*>(numbers.data()));
+    struct restore {
+        U* image;
+        std::size_t n;
+        U invert;
+        ~restore() {
+            for (std::size_t i = 0; i < n; ++i) {
+                const U u = image[i] ^ invert;
+                const U b =
+                    (u & codec::sign) ? static_cast<U>(u & ~codec::sign) : static_cast<U>(~u);
+                ::new (static_cast<void*>(image + i)) T(std::bit_cast<T>(b));
+            }
+        }
+    } guard{image, numbers.size(), invert};
+    f(std::span<U>(image, numbers.size()));
+}
+
 // Default-extractor full sort for every plain key type and record type.
 template<bool Stable, class T>
 void sort_default(std::span<T> values, sort_order order) {
@@ -92,6 +176,8 @@ void sort_default(std::span<T> values, sort_order order) {
         // Equal integer keys are indistinguishable, so stability is implied.
         with_unsigned_image(values, order,
                             [](auto image) { sort_projected(image, default_key{}); });
+    } else if constexpr (floating_key<T>) {
+        with_float_image(values, order, [](auto image) { sort_projected(image, default_key{}); });
     } else {
         default_key key;
         with_encoded_key<T>(key, order, [&](auto encoded) {
