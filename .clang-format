@@ -6,3 +6,5 @@ ReferenceAlignment: Left
 SortIncludes: Never
 AllowShortIfStatementsOnASingleLine: WithoutElse
 AllowShortLoopsOnASingleLine: false
+SpaceAfterTemplateKeyword: false
+AlwaysBreakTemplateDeclarations: Yes

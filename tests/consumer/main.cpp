@@ -7,7 +7,7 @@
 
 int main() {
     std::array<std::uint32_t, 5> values{9, 1, 7, 7, 3};
-    radixkit::topk(values, 3);
+    radixkit::top_k(values, 3);
     for (std::size_t i = 0; i < 3; ++i) if (values[i] < 7) return 1;
     radixkit::sort(values);
     if (values != std::array<std::uint32_t, 5>{1, 3, 7, 7, 9}) return 1;

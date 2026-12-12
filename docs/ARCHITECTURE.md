@@ -8,18 +8,18 @@ and whole-record movement rather than reconstructing projected records.
 
 | Module | Responsibility |
 |---|---|
-| `sort.hpp` | Full-sort and stable-sort overloads, `sort_by_key`, `stable_sort_by_key` |
-| `sort_order.hpp` | `sort_order::ascending`/`descending` |
-| `selection.hpp` | Rank/count validation and selection entry points |
-| `detail/key.hpp` | Supported key/record constraints, key encodings and default projection |
-| `detail/sort_dispatch.hpp` | Shared dispatch for full, stable and prefix sorting |
-| `detail/partial_sort.hpp` | Tiny heap or selection followed by prefix sorting |
-| `detail/select.hpp` | Bounded near-end heap frontend and MSD radix selection |
-| Other `detail/` headers | Radix passes, counting, dictionaries and order repair |
+| `radixkit.hpp` | Includes the whole library |
+| `types.hpp` | Version macros, `sort_order`, `sort_policy`, `key_value32`/`key_value64` |
+| `sort.hpp` | `sort`, `stable_sort`, `sort_by_key`, `stable_sort_by_key` |
+| `selection.hpp` | Rank/count validation and `nth_element`, `partial_sort`, `top_k` (plain and `_by_key`) |
+| `detail/key.hpp` | Key and range concepts, order-preserving key encodings, default projection |
+| `detail/lsd.hpp` | Stable LSD radix kernels: uint32 key-only, record and MSD-partitioned |
+| `detail/adaptive.hpp` | Exact adaptive front ends: order repair, range/bit-mask counting, dictionaries |
+| `detail/dispatch.hpp` | Type, order and stability routing for every full sort |
+| `detail/select.hpp` | Near-end heap, MSD radix selection and partial sorting |
 
-`radixkit.hpp` includes both API headers. `sort64.hpp` and `topk.hpp` are
-compatibility includes; `topk` retains the original uint32 function signature.
-The supported API is documented in [API.md](API.md); detail headers are private.
+Everything internal lives in `radixkit::detail`. The supported API is documented
+in [API.md](API.md); detail headers are private.
 
 Full sorting and prefix sorting share the dispatcher. Only a built-in identity
 projection on plain keys may use key-only reconstruction. Custom projections

@@ -4,7 +4,6 @@
 #include <functional>
 #include <span>
 #include <vector>
-#include <radixkit/detail/radix.hpp>
 #include <radixkit/sort.hpp>
 #include <iostream>
 #include <random>
@@ -15,12 +14,12 @@ void adaptive(std::span<std::uint32_t> v) { radixkit::sort(v, radixkit::sort_pol
 void radix(std::span<std::uint32_t> v) { radixkit::sort(v, radixkit::sort_policy::radix); }
 // Exercise the size_t-counter fallback at affordable sizes; this does not
 // simulate or validate allocations above UINT32_MAX elements.
-void fallback8(std::span<std::uint32_t> v) { radixkit::detail::radix_sort<8>(v); }
-void fallback11(std::span<std::uint32_t> v) { radixkit::detail::radix_sort<11>(v); }
+void plain(std::span<std::uint32_t> v) { radixkit::sort(v); }
+void fallback(std::span<std::uint32_t> v) { radixkit::detail::radix_sort(v); }
 struct Method { const char* name; Function function; };
-constexpr Method methods[] = {{"sort", static_cast<Function>(radixkit::sort)},
+constexpr Method methods[] = {{"sort", plain},
                               {"adaptive", adaptive}, {"radix policy", radix},
-                              {"size_t radix8", fallback8}, {"size_t radix11", fallback11}};
+                              {"size_t radix", fallback}};
 }
 
 int main() {

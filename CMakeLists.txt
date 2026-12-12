@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
-project(radixkit VERSION 0.1.0 LANGUAGES CXX)
+# The version lives in one place: the macros in include/radixkit/types.hpp.
+file(STRINGS include/radixkit/types.hpp radixkit_version_lines
+     REGEX "^#define RADIXKIT_VERSION_(MAJOR|MINOR|PATCH) ")
+foreach(part MAJOR MINOR PATCH)
+  string(REGEX REPLACE ".*RADIXKIT_VERSION_${part} ([0-9]+).*" "\\1" radixkit_${part}
+         "${radixkit_version_lines}")
+endforeach()
+project(radixkit VERSION ${radixkit_MAJOR}.${radixkit_MINOR}.${radixkit_PATCH} LANGUAGES CXX)
 
 set(RADIXKIT_TOP_LEVEL OFF)
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)

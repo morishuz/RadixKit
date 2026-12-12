@@ -55,7 +55,7 @@ kernels and rewritten back. The rewrite is undone even when the sort throws
 
 ## Stable sorting
 
-`stable_sort(values, order)` and `stable_sort_by_key(span, key, order)` keep equal
+`stable_sort(values, order)` and `stable_sort_by_key(values, key, order)` keep equal
 keys in their input order, in either direction. They use the LSD radix kernel
 (O(n) temporary storage) without the adaptive order, duplicate, dictionary and
 partitioning shortcuts, which do not preserve order. Inputs below 128 elements,
@@ -70,8 +70,6 @@ path. `sort_policy` does not apply to stable sorting.
 - `partial_sort(values, 0)` is a no-op; `k == size()` sorts the entire input.
 - `top_k` with `k == 0` or `k == size()` is a no-op.
 - A rank/count greater than `size()` throws `std::out_of_range` before mutation.
-- `topk(span<uint32_t>, k)` preserves the original spelling and exact signature;
-  new code should use `top_k`, which supports both widths and records.
 
 ## Records and payloads
 
@@ -90,14 +88,16 @@ access and change ABI and aggregate initialization.
 struct row { std::uint32_t key; std::uint64_t id; std::uint64_t extra; };
 std::vector<row> rows{{9, 10, 20}, {2, 30, 40}, {7, 50, 60}};
 auto key = [](const row& r) { return r.key; }; // Retains the 32-bit key width.
-radixkit::sort_by_key(std::span(rows), key);
-radixkit::stable_sort_by_key(std::span(rows), key, radixkit::sort_order::descending);
-radixkit::nth_element_by_key(std::span(rows), 1, key);
-radixkit::partial_sort_by_key(std::span(rows), 2, key);
-radixkit::top_k_by_key(std::span(rows), 2, key);
+radixkit::sort_by_key(rows, key);
+radixkit::stable_sort_by_key(rows, key, radixkit::sort_order::descending);
+radixkit::nth_element_by_key(rows, 1, key);
+radixkit::partial_sort_by_key(rows, 2, key);
+radixkit::top_k_by_key(rows, 2, key);
 ```
 
-The `_by_key` forms accept dynamic or fixed-extent spans. Records must be
+Every operation, including the `_by_key` forms, accepts any mutable contiguous
+sized range: `std::vector`, `std::array`, C arrays and `std::span` of dynamic or
+fixed extent. Records must be
 copyable, trivially copyable and trivially default-constructible (including the
 assignment and swapping required by the kernels). These requirements and key
 return types are checked at the public API boundary.

@@ -3,8 +3,6 @@
 #include <cstdint>
 #include <type_traits>
 #include <radixkit/radixkit.hpp>
-#include <radixkit/sort64.hpp>
-#include <radixkit/topk.hpp>
 #include <array>
 #include <span>
 #include <string>
@@ -94,11 +92,27 @@ int main() {
     for (std::size_t selected : {1, 4096, 8191})
         if (!projected_payloads<std::uint32_t>(selected) ||
             !projected_payloads<std::uint64_t>(selected)) return 1;
-    // Keep the original concrete function-address expression source-compatible.
-    auto old_topk = &radixkit::topk;
+    // Every entry point accepts containers directly, without wrapping in std::span.
     std::vector<std::uint32_t> values{3, 1, 2};
-    old_topk(values, 1);
+    radixkit::top_k(values, 1);
     if (values[0] != 3) return 1;
+    std::vector<row> rows(300);
+    for (std::size_t i = 0; i < rows.size(); ++i) rows[i].key = std::uint32_t(rows.size() - i);
+    radixkit::sort_by_key(rows, narrow_key{});
+    if (rows.front().key != 1 || rows.back().key != rows.size()) return 1;
+    radixkit::stable_sort_by_key(rows, narrow_key{}, radixkit::sort_order::descending);
+    if (rows.front().key != rows.size()) return 1;
+    radixkit::nth_element_by_key(rows, 5, narrow_key{});
+    if (rows[5].key != 6) return 1;
+    radixkit::partial_sort_by_key(rows, 3, narrow_key{});
+    if (rows[2].key != 3) return 1;
+    radixkit::top_k_by_key(rows, 1, narrow_key{});
+    if (rows[0].key != rows.size()) return 1;
+    std::array<std::int64_t, 3> signed_values{2, -5, 1};
+    radixkit::sort(signed_values, radixkit::sort_policy::adaptive);
+    if (signed_values != std::array<std::int64_t, 3>{-5, 1, 2}) return 1;
+    static_assert(RADIXKIT_VERSION == RADIXKIT_VERSION_MAJOR * 10000 + RADIXKIT_VERSION_MINOR * 100 +
+                                           RADIXKIT_VERSION_PATCH);
     // Projecting a scalar must move original values, not reconstruct projected keys.
     std::array<std::uint64_t, 4> projected{0x102, 0x200, 0x301, 0x400};
     radixkit::sort_by_key(std::span(projected), [](std::uint64_t x) {
