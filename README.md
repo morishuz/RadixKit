@@ -1,4 +1,8 @@
-![RadixKit — Integer sorting and selection](assets/radixkit-social.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/radixkit-banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/radixkit-banner-light.svg">
+  <img alt="RadixKit: radix sorting and selection for C++20" src="assets/radixkit-banner-light.svg">
+</picture>
 
 [![CI](https://github.com/morishuz/RadixKit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/morishuz/RadixKit/actions/workflows/ci.yml)
 
