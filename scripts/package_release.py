@@ -13,14 +13,14 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     files = {Path(name) for name in (
-        'LICENSE', 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md',
+        'LICENSE', 'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.md',
         'assets/radixkit-banner-light.svg', 'assets/radixkit-banner-dark.svg',
         'CMakeLists.txt', 'cmake/radixkitConfig.cmake.in',
-        'scripts/check_package.py', 'scripts/package_release.py',
+        'scripts/check_package.py', 'scripts/package_release.py', 'scripts/amalgamate.py',
         'scripts/check_adaptive_mutations.py', 'scripts/summarize_selection.py',
         'scripts/summarize_sort.py',
         'scripts/audit_release.py', '.gitignore', '.clang-format')}
-    for directory, suffixes in [('include', {'.hpp'}), ('tests', {'.cpp', '.txt'}),
+    for directory, suffixes in [('include', {'.hpp'}), ('tests', {'.cpp', '.hpp', '.txt'}),
                                 ('examples', {'.cpp'}), ('docs', {'.md', '.csv', '.patch'}), ('bench', {'.cpp'}),
                                 ('third_party/ska_sort', {'.hpp', '.md', '.txt'})]:
         files.update(p.relative_to(root) for p in (root / directory).rglob('*')

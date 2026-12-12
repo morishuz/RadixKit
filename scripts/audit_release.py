@@ -10,7 +10,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 roots = ('include', 'tests', 'examples', 'bench', 'cmake', 'docs', 'scripts', 'third_party/ska_sort')
-files = {root / name for name in ('README.md', 'LICENSE', 'CHANGELOG.md',
+files = {root / name for name in ('README.md', 'LICENSE', 'CHANGELOG.md', 'CONTRIBUTING.md',
                                  'THIRD_PARTY_NOTICES.md', 'CMakeLists.txt', '.gitignore', '.clang-format')}
 for directory in roots:
     files.update(p for p in (root / directory).rglob('*') if p.is_file() and
