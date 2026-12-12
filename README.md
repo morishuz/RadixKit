@@ -21,8 +21,8 @@ radixkit::top_k(scores, 100);              // the 100 largest scores, in the fir
 ## Why RadixKit
 
 - **Fast.** Radix kernels instead of comparisons, with shortcuts for sorted
-  and duplicate-heavy data. 1.6–3x faster than pdqsort and ska_sort on 32-bit
-  keys and records (see [Performance](#performance)).
+  and duplicate-heavy data. 1.7–3x faster than pdqsort and ska_sort on 32-bit
+  keys, floats and records (see [Performance](#performance)).
 - **Familiar API.** Same names and semantics as the standard algorithms. Works on
   `std::vector`, `std::array`, C arrays and `std::span`.
 - **Sorts and selects.** Full sort, stable sort, `nth_element`, `partial_sort`
@@ -69,14 +69,16 @@ lower is better.
 
 | Data | `std::sort` | pdqsort | ska_sort | **RadixKit** |
 |---|---:|---:|---:|---:|
-| 32-bit keys | 74.2 | 28.5 | 20.4 | **9.5** |
-| 64-bit keys | 79.8 | 31.4 | 21.9 | **21.5** |
-| 32-bit key + 64-bit payload | 81.9 | 83.9 | 30.2 | **18.3** |
-| 64-bit key + 64-bit payload | 84.7 | 81.8 | **28.8** | 36.3 |
+| 32-bit keys | 75.5 | 27.8 | 20.2 | **9.1** |
+| 64-bit keys | 77.7 | 29.2 | 21.9 | **21.7** |
+| `float` keys | 109.7 | 98.6 | 24.4 | **8.2** |
+| 32-bit key + 64-bit payload | 80.2 | 76.8 | 23.9 | **13.9** |
+| 64-bit key + 64-bit payload | 81.3 | 78.5 | **21.4** | 25.8 |
 
-RadixKit is 2–3x faster on 32-bit keys and records, on par with ska_sort for
-64-bit keys, and currently slower than ska_sort on 64-bit records. SIMD
-sorting networks such as Highway's vqsort are faster still on plain keys, but
+RadixKit is 1.7–3x faster than ska_sort and pdqsort on 32-bit keys, floats and
+32-bit records, on par for 64-bit keys, and about 1.2x slower than ska_sort on
+64-bit records. Already sorted or reversed input takes under 2 ns per element.
+SIMD sorts such as Highway's vqsort are faster still on plain keys, but
 need AVX2/AVX-512 or NEON and do not sort records. Radix sorting uses O(n)
 temporary memory. Results, Apple M1 numbers and how to reproduce them are in
 [docs/PERFORMANCE.md](docs/PERFORMANCE.md).

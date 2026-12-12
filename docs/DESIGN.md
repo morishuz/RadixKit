@@ -8,9 +8,10 @@ explains how it is put together; you do not need it to use the library.
 Every key type is mapped to an unsigned integer of the same width whose order
 matches the key order: signed integers flip the sign bit, floats flip the sign
 bit or all bits depending on sign, and descending order inverts the result. The
-kernels therefore only ever sort unsigned 32- and 64-bit digits. Records are
-moved whole, never rebuilt from the mapped key, so payloads and float bits are
-preserved exactly.
+kernels therefore only ever sort unsigned 32- and 64-bit digits. Plain integer
+and float arrays are rewritten in place to these images and restored
+afterwards. Records are moved whole, never rebuilt from the mapped key, so
+payloads and float bits are preserved exactly.
 
 ## Full sorts
 
@@ -22,13 +23,16 @@ All full sorts run one LSD (least significant digit first) radix core:
 3. Scatter the remaining digits, alternating between the input and one scratch
    buffer.
 
-For 64-bit keys and records, a front end samples the input first and can choose
-a shortcut: verified sorted or reversed runs, a dominant repeated key, counting
-for narrow ranges, or an MSD (most significant digit) split followed by LSD
-passes per bucket. Samples only choose a strategy; correctness never depends on
-them. `sort_policy::adaptive` enables a similar front end for plain integers.
+Before that, every full sort samples for input that is already sorted or
+reversed, and finishes it with a bounded insertion pass or a reversal. For
+64-bit keys and records, a front end also samples for other shortcuts: a
+dominant repeated key, counting for narrow ranges, or an MSD (most significant
+digit) split followed by LSD passes per bucket. Samples only choose a strategy;
+correctness never depends on them. `sort_policy::adaptive` enables a similar
+front end for plain integers.
 
-`stable_sort` uses the LSD core alone, because the shortcuts reorder ties.
+`stable_sort` uses the order check (reversing only strictly descending input)
+and the LSD core, but none of the other shortcuts, because they reorder ties.
 Inputs under 128 elements use `std::sort` or `std::stable_sort`.
 
 ## Selection
