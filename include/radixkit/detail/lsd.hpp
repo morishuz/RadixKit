@@ -10,6 +10,10 @@
 #include <span>
 #include <type_traits>
 #include <utility>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#define RADIXKIT_STREAMING_SCATTER 1
+#endif
 
 // Stable LSD radix sorting for unsigned 32/64-bit key images. One core
 // (count every digit in one read, skip constant digits, prefix-sum, scatter)
@@ -83,16 +87,94 @@ std::array<bool, Layout::passes> count_digits(const Record* values, std::size_t 
     return active;
 }
 
+// Scatters that move more data than fits in cache use software write
+// combining on x86: each bucket stages one cache line of records and writes it
+// with non-temporal stores, so 2048 scattered write streams neither thrash
+// the cache and TLB nor pay to read destination lines they fully overwrite.
+// Measured 1.3-1.7x from about 16 MB of records; below that it is slower.
+inline constexpr std::size_t streaming_scatter_bytes = std::size_t{16} << 20;
+inline constexpr std::size_t streaming_scatter_buckets = 256;
+
+#ifdef RADIXKIT_STREAMING_SCATTER
+// Returns false, having done nothing, when records cannot tile cache lines or
+// when few buckets are occupied.
+template<unsigned Shift, unsigned Mask, class Record, class Key, class Counter>
+bool streaming_scatter_digit(const Record* source, Record* destination, std::size_t n, Key& key,
+                             Counter* offsets) {
+    constexpr std::size_t line_bytes = 64;
+    if constexpr (line_bytes % sizeof(Record) != 0) {
+        return false;
+    } else {
+        constexpr std::size_t per_line = line_bytes / sizeof(Record);
+        const auto address = reinterpret_cast<std::uintptr_t>(destination);
+        if (address % sizeof(Record)) return false;
+        // Records before index `phase` precede the first line boundary; they
+        // are written directly. Lines are then whole runs of per_line records.
+        // With few occupied buckets the destination lines stay cached and
+        // plain stores win; streaming pays off only for many write streams.
+        std::size_t occupied = 0;
+        for (std::size_t bucket = 0; bucket < Mask; ++bucket)
+            occupied += offsets[bucket + 1] != offsets[bucket];
+        occupied += offsets[Mask] != n;
+        if (occupied < streaming_scatter_buckets) return false;
+        const std::size_t phase = (line_bytes - address % line_bytes) % line_bytes / sizeof(Record);
+        struct alignas(line_bytes) line {
+            Record records[per_line];
+        };
+        const auto staging = std::make_unique_for_overwrite<line[]>(Mask + 1);
+        for (std::size_t i = 0; i < n; ++i) {
+            const Record record = source[i];
+            const auto bucket = (key(record) >> Shift) & Mask;
+            const std::size_t position = offsets[bucket]++;
+            if (position < phase) {
+                destination[position] = record;
+                continue;
+            }
+            const std::size_t slot = (position - phase) % per_line;
+            staging[bucket].records[slot] = record;
+            if (slot + 1 == per_line) {
+                // A bucket's first line may also cover the tails of earlier
+                // buckets; those tails are rewritten from staging below.
+                auto* to = reinterpret_cast<__m128i*>(destination + position + 1 - per_line);
+                const auto* from = reinterpret_cast<const __m128i*>(&staging[bucket]);
+                _mm_stream_si128(to, _mm_load_si128(from));
+                _mm_stream_si128(to + 1, _mm_load_si128(from + 1));
+                _mm_stream_si128(to + 2, _mm_load_si128(from + 2));
+                _mm_stream_si128(to + 3, _mm_load_si128(from + 3));
+            }
+        }
+        _mm_sfence(); // Order the streamed lines before the tail stores.
+        std::size_t start = 0;
+        for (std::size_t bucket = 0; bucket <= Mask; ++bucket) {
+            const std::size_t end = offsets[bucket];
+            std::size_t tail = end > phase ? end - (end - phase) % per_line : end;
+            tail = std::max({tail, start, phase});
+            for (std::size_t position = tail; position < end; ++position)
+                destination[position] = staging[bucket].records[(position - phase) % per_line];
+            start = end;
+        }
+        return true;
+    }
+}
+#endif
+
 // Stable scatter of n records by the digit (key >> Shift) & Mask. Offsets
 // advance in input order, so equal digits keep their relative order. With
 // BatchRuns, eight consecutive records sharing a digit are copied as a block.
-template<bool BatchRuns, unsigned Shift, unsigned Mask, class Record, class Key, class Counter>
+template<bool BatchRuns, unsigned Shift, unsigned Mask, bool Streaming = !BatchRuns, class Record,
+         class Key, class Counter>
 void scatter_digit(const Record* source, Record* destination, std::size_t n, Key& key,
                    Counter* offsets) {
     // 32-bit key loads favour direct record copies (notably for padded
     // records); 64-bit kernels keep their measured value-load schedule.
     using value_t = std::conditional_t<std::is_same_v<key_image_t<Record, Key>, std::uint32_t>,
                                        const Record&, const Record>;
+#ifdef RADIXKIT_STREAMING_SCATTER
+    if constexpr (Streaming)
+        if (n * sizeof(Record) >= streaming_scatter_bytes &&
+            streaming_scatter_digit<Shift, Mask>(source, destination, n, key, offsets))
+            return;
+#endif
     const auto digit = [&](const Record& record) { return (key(record) >> Shift) & Mask; };
     // Source and destination are distinct, so references stay valid here.
     const auto scatter4 = [&](const Record* group) {
@@ -248,8 +330,9 @@ void partitioned_radix64_sort(std::span<Record> values, Key key) {
         top_counts[b] = boundaries[b];
     }
     auto scratch = std::make_unique_for_overwrite<Record[]>(n);
-    scatter_digit<false, 0, Top::bins - 1>(values.data(), scratch.get(), n, top_key,
-                                           top_counts.data());
+    // No streaming: each bucket is re-read from cache right after this pass.
+    scatter_digit<false, 0, Top::bins - 1, false>(values.data(), scratch.get(), n, top_key,
+                                                  top_counts.data());
 
     using Local = digit_layout<top_shift, 9>;
     std::array<std::uint32_t, Local::bins> counts;

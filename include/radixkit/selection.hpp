@@ -55,16 +55,72 @@ void partial_sort_by_key(R&& values, std::size_t k, Key key,
         key, order, [&](auto&& encoded) { detail::partial_sort_projected(span, k, encoded); });
 }
 
+namespace detail {
+// Plain floats select on their in-place unsigned images (see with_float_image),
+// so no key is decoded per access. NaNs sit at the end, or at the front for
+// descending order; ranks inside the NaN block need no further work. Small
+// counts take the heap path instead: three passes of rewriting would cost
+// more than the heap itself.
+template<floating_key T, class F>
+void select_float_image(std::span<T> values, sort_order order, F&& f) {
+    const auto n = values.size();
+    with_float_image<false>(values, order, [&](auto image) {
+        const auto nans = n - image.size();
+        f(image, order == sort_order::descending ? nans : 0);
+    });
+}
+} // namespace detail
+
 template<detail::keyed_range R>
 void nth_element(R&& values, std::size_t nth, sort_order order = sort_order::ascending) {
-    radixkit::nth_element_by_key(values, nth, detail::default_key{}, order);
+    using T = std::ranges::range_value_t<R>;
+    const auto span = detail::as_span(values);
+    if constexpr (detail::floating_key<T>) {
+        detail::check_position(nth, span.size());
+        if (nth == span.size()) return;
+        if (std::min(nth, span.size() - 1 - nth) < span.size() / detail::heap_selection_ratio)
+            return radixkit::nth_element_by_key(span, nth, detail::default_key{}, order);
+        detail::select_float_image(span, order, [&](auto image, std::size_t before) {
+            if (nth < before || nth - before >= image.size()) return;
+            radixkit::nth_element_by_key(image, nth - before, detail::identity_key{});
+        });
+    } else {
+        radixkit::nth_element_by_key(values, nth, detail::default_key{}, order);
+    }
 }
 template<detail::keyed_range R>
 void partial_sort(R&& values, std::size_t k, sort_order order = sort_order::ascending) {
-    radixkit::partial_sort_by_key(values, k, detail::default_key{}, order);
+    using T = std::ranges::range_value_t<R>;
+    const auto span = detail::as_span(values);
+    if constexpr (detail::floating_key<T>) {
+        if (k <= span.size() / detail::heap_selection_ratio)
+            return radixkit::partial_sort_by_key(span, k, detail::default_key{}, order);
+        detail::check_position(k, span.size());
+        detail::select_float_image(span, order, [&](auto image, std::size_t before) {
+            if (k <= before) return;
+            radixkit::partial_sort_by_key(image, std::min(k - before, image.size()),
+                                          detail::identity_key{});
+        });
+    } else {
+        radixkit::partial_sort_by_key(values, k, detail::default_key{}, order);
+    }
 }
 template<detail::keyed_range R>
 void top_k(R&& values, std::size_t k) {
-    radixkit::top_k_by_key(values, k, detail::default_key{});
+    using T = std::ranges::range_value_t<R>;
+    const auto span = detail::as_span(values);
+    if constexpr (detail::floating_key<T>) {
+        // The k largest are the k first in descending order, where NaNs lead.
+        if (k <= span.size() / detail::heap_selection_ratio)
+            return radixkit::top_k_by_key(span, k, detail::default_key{});
+        detail::check_position(k, span.size());
+        detail::select_float_image(
+            span, sort_order::descending, [&](auto image, std::size_t before) {
+                if (k <= before || k - before >= image.size()) return;
+                radixkit::nth_element_by_key(image, k - before - 1, detail::identity_key{});
+            });
+    } else {
+        radixkit::top_k_by_key(values, k, detail::default_key{});
+    }
 }
 } // namespace radixkit

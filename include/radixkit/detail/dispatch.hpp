@@ -124,12 +124,13 @@ void with_unsigned_image(std::span<T> values, sort_order order, F&& f) {
 // Plain floats are rewritten in place as their unsigned order images, so they
 // reach the same key-only kernels as unsigned keys instead of decoding a key on
 // every access. NaNs have no single image position, so they are first moved
-// (stably) to the end, or the front for descending order, and left untouched.
+// to the end, or the front for descending order, and left untouched; only
+// StableNaNs keeps their relative order (and may allocate to do so).
 // Placement new turns each float into an unsigned object of the same size and
 // back, so the kernels never read a float through an integer lvalue. Equal
 // non-NaN images are bit-identical floats, so stability is implied. The guard
 // restores the caller's floats even when the kernel throws bad_alloc.
-template<floating_key T, class F>
+template<bool StableNaNs, floating_key T, class F>
 void with_float_image(std::span<T> values, sort_order order, F&& f) {
     using codec = key_codec<T>;
     using U = typename codec::bits;
@@ -139,11 +140,12 @@ void with_float_image(std::span<T> values, sort_order order, F&& f) {
     std::size_t nans = 0;
     for (const auto v : values)
         nans += is_nan(v);
+    const auto nan_first = [&](T v) { return is_nan(v) == descending; };
     if (nans) {
-        if (descending)
-            std::stable_partition(values.begin(), values.end(), is_nan);
+        if constexpr (StableNaNs)
+            std::stable_partition(values.begin(), values.end(), nan_first);
         else
-            std::stable_partition(values.begin(), values.end(), [&](T v) { return !is_nan(v); });
+            std::partition(values.begin(), values.end(), nan_first);
     }
     auto numbers = descending ? values.subspan(nans) : values.first(values.size() - nans);
     const U invert = descending ? ~U{0} : U{0};
@@ -177,7 +179,8 @@ void sort_default(std::span<T> values, sort_order order) {
         with_unsigned_image(values, order,
                             [](auto image) { sort_projected(image, default_key{}); });
     } else if constexpr (floating_key<T>) {
-        with_float_image(values, order, [](auto image) { sort_projected(image, default_key{}); });
+        with_float_image<Stable>(values, order,
+                                 [](auto image) { sort_projected(image, default_key{}); });
     } else {
         default_key key;
         with_encoded_key<T>(key, order, [&](auto encoded) {
