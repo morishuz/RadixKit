@@ -53,7 +53,11 @@ cmake --build build-fuzz --target radixkit_fuzz
 
 Every push to `main` and every pull request runs the Release and sanitizer
 suites on Linux (GCC, Clang) and macOS (Apple Clang), the Release suite on
-Windows (MSVC), a fuzzing run, a single-header build and a `clang-format` check.
+Windows (MSVC), a fuzzing run and a `clang-format` check. Each of those test
+jobs runs twice: against `include/radixkit`, and against the generated single
+header (`-DRADIXKIT_SINGLE_HEADER=build-dist/radixkit.hpp`), so every test,
+stress test included, also passes with only the file that releases ship.
+`python3 scripts/amalgamate.py --check` does the same locally.
 
 ## Code layout and style
 

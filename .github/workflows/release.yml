@@ -19,7 +19,7 @@ jobs:
           version=$(sed -nE 's/^#define RADIXKIT_VERSION_(MAJOR|MINOR|PATCH) ([0-9]+)/\2/p' include/radixkit/types.hpp | paste -sd.)
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
       - name: Build and check the single header
-        run: CXX=g++ python3 scripts/amalgamate.py --check --output build-dist/radixkit.hpp
+        run: CXX=g++ CXXFLAGS=-Werror python3 scripts/amalgamate.py --check --output build-dist/radixkit.hpp
       - name: Build the source archive
         run: python3 scripts/package_release.py --output build-dist/radixkit-source.tar.gz
       - name: Publish

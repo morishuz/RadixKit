@@ -24,8 +24,34 @@ add_library(radixkit INTERFACE)
 add_library(radixkit::radixkit ALIAS radixkit)
 include(GNUInstallDirs)
 target_compile_features(radixkit INTERFACE cxx_std_17)
+# RADIXKIT_SINGLE_HEADER (a path; relative paths are from the source directory)
+# builds the tests, stress tests and example against a
+# generated radixkit.hpp (scripts/amalgamate.py) instead of the include tree:
+# each public header name becomes a stub that includes the single file.
+set(RADIXKIT_SINGLE_HEADER "" CACHE FILEPATH
+  "Test this amalgamated radixkit.hpp instead of the include tree")
+if(RADIXKIT_SINGLE_HEADER)
+  if(NOT RADIXKIT_TOP_LEVEL)
+    message(FATAL_ERROR "RADIXKIT_SINGLE_HEADER is only for testing RadixKit itself")
+  endif()
+  get_filename_component(radixkit_single "${RADIXKIT_SINGLE_HEADER}" ABSOLUTE)
+  if(NOT EXISTS "${radixkit_single}")
+    message(FATAL_ERROR "RADIXKIT_SINGLE_HEADER not found: ${radixkit_single}")
+  endif()
+  set(radixkit_include_dir ${CMAKE_CURRENT_BINARY_DIR}/single_header)
+  configure_file("${radixkit_single}" ${radixkit_include_dir}/radixkit_single.hpp COPYONLY)
+  file(GLOB radixkit_public_headers RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/include/radixkit
+       ${CMAKE_CURRENT_SOURCE_DIR}/include/radixkit/*.hpp)
+  foreach(name IN LISTS radixkit_public_headers)
+    file(WRITE ${radixkit_include_dir}/radixkit/${name}
+         "#include \"../radixkit_single.hpp\"\n")
+  endforeach()
+  message(STATUS "Testing the single header ${radixkit_single}")
+else()
+  set(radixkit_include_dir ${CMAKE_CURRENT_SOURCE_DIR}/include)
+endif()
 target_include_directories(radixkit INTERFACE
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${radixkit_include_dir}>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
 include(CMakePackageConfigHelpers)

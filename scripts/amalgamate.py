@@ -3,14 +3,14 @@
 
 Local includes are inlined once in dependency order, standard includes are
 hoisted and deduplicated, and every per-file license header and #pragma once
-is replaced by a single notice. With --check, the test suite and example are
-compiled against the generated header instead of the include tree.
+is replaced by a single notice. With --check, every test suite, the stress
+tests and the example are built with CMake against the generated header
+instead of the include tree.
 """
 import argparse
 import os
 from pathlib import Path
 import re
-import shlex
 import subprocess
 import tempfile
 
@@ -64,45 +64,35 @@ def amalgamate():
             '\n' + '\n'.join(body))
 
 
-def check(header):
-    with tempfile.TemporaryDirectory() as directory:
-        target = Path(directory) / 'radixkit'
-        target.mkdir()
-        # Every public header name resolves to the single header.
-        for name in ('radixkit.hpp', 'sort.hpp', 'selection.hpp', 'types.hpp'):
-            (target / name).write_text('#include "../radixkit_single.hpp"\n')
-        (Path(directory) / 'radixkit_single.hpp').write_text(header)
-        cxx17_test = root / 'tests/cxx17_test.cpp'
-        sources = [str(p) for p in sorted((root / 'tests').glob('*.cpp')) if p != cxx17_test]
-        sources += [str(root / 'tests/fuzz/fuzz_operations.cpp')]
-        binary = Path(directory) / 'tests'
-        compiler = shlex.split(os.environ.get('CXX', 'c++'))
-        common = ['-O1', '-Wall', '-Wextra', '-Werror', '-Wno-psabi', f'-I{directory}']
-        # The test suites use C++20; the library itself, its C++17 test and the
-        # example must build as C++17.
-        subprocess.run(compiler + ['-std=c++20'] + common + sources + ['-o', str(binary)],
+def check(output, build_type):
+    """Build and run every test, stress test and the example against the single
+    header with CMake (RADIXKIT_SINGLE_HEADER), using the CXX and CXXFLAGS of
+    the environment, so CI checks it with each compiler and sanitizer."""
+    with tempfile.TemporaryDirectory() as build:
+        configure = ['cmake', '-S', str(root), '-B', build, f'-DCMAKE_BUILD_TYPE={build_type}',
+                     f'-DRADIXKIT_SINGLE_HEADER={output.resolve()}',
+                     '-DRADIXKIT_BUILD_TESTS=ON', '-DRADIXKIT_BUILD_EXAMPLES=ON',
+                     '-DRADIXKIT_BUILD_STRESS_TESTS=ON']
+        subprocess.run(configure, check=True)
+        subprocess.run(['cmake', '--build', build, '--config', build_type, '--parallel'],
                        check=True)
-        subprocess.run([str(binary)], check=True)
-        binary17 = Path(directory) / 'cxx17_test'
-        subprocess.run(compiler + ['-std=c++17'] + common + [str(cxx17_test), '-o', str(binary17)],
-                       check=True)
-        subprocess.run([str(binary17)], check=True)
-        subprocess.run(compiler + ['-std=c++17'] + common +
-                       ['-fsyntax-only', str(root / 'examples/basic.cpp')], check=True)
+        subprocess.run(['ctest', '--test-dir', build, '-C', build_type, '--output-on-failure',
+                        '--parallel', str(os.cpu_count() or 2), '--timeout', '1800'], check=True)
     print('Single header passed every test suite')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=Path('build-dist/radixkit.hpp'))
-    parser.add_argument('--check', action='store_true', help='compile and run tests against it')
+    parser.add_argument('--check', action='store_true', help='build and run every test against it')
+    parser.add_argument('--build-type', default='Release', help='CMake build type for --check')
     args = parser.parse_args()
     header = amalgamate()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(header)
     print(f'{len(header.splitlines())} lines: {args.output}')
     if args.check:
-        check(header)
+        check(args.output, args.build_type)
 
 
 if __name__ == '__main__':

@@ -15,13 +15,16 @@ concurrency:
 
 jobs:
   linux:
-    name: ${{ matrix.compiler }} ${{ matrix.build }}
+    name: ${{ matrix.compiler }} ${{ matrix.build }} (${{ matrix.headers }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         compiler: [gcc, clang]
         build: [release, sanitizers]
+        # include-tree tests include/radixkit; single-header tests the
+        # generated radixkit.hpp that releases ship.
+        headers: [include-tree, single-header]
         include:
           - compiler: gcc
             cxx: g++
@@ -52,9 +55,16 @@ jobs:
           ${{ matrix.cxx }} --version
           cmake --version
 
+      - name: Generate the single header
+        if: matrix.headers == 'single-header'
+        shell: bash
+        run: |
+          python3 scripts/amalgamate.py --output build-dist/radixkit.hpp
+          echo "SINGLE_HEADER_ARG=-DRADIXKIT_SINGLE_HEADER=build-dist/radixkit.hpp" >> "$GITHUB_ENV"
+
       - name: Configure
         run: >
-          cmake -S . -B build -G Ninja
+          cmake -S . -B build -G Ninja ${{ env.SINGLE_HEADER_ARG }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
           -DRADIXKIT_BUILD_STRESS_TESTS=ON
@@ -68,11 +78,13 @@ jobs:
         run: ctest --test-dir build --output-on-failure --parallel 4 --timeout 1800
 
   macos:
-    name: macOS AppleClang ${{ matrix.build }}
+    name: macOS AppleClang ${{ matrix.build }} (${{ matrix.headers }})
     runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
+        headers: [include-tree, single-header]
+        build: [release, sanitizers]
         include:
           - build: release
             build_type: Release
@@ -84,9 +96,15 @@ jobs:
       ASAN_OPTIONS: detect_stack_use_after_return=0
     steps:
       - uses: actions/checkout@v4
+      - name: Generate the single header
+        if: matrix.headers == 'single-header'
+        shell: bash
+        run: |
+          python3 scripts/amalgamate.py --output build-dist/radixkit.hpp
+          echo "SINGLE_HEADER_ARG=-DRADIXKIT_SINGLE_HEADER=build-dist/radixkit.hpp" >> "$GITHUB_ENV"
       - name: Configure
         run: >
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          cmake -S . -B build ${{ env.SINGLE_HEADER_ARG }} -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
           -DRADIXKIT_BUILD_STRESS_TESTS=ON "-DCMAKE_CXX_FLAGS=${{ matrix.flags }}"
       - name: Build
         run: cmake --build build --parallel
@@ -94,12 +112,24 @@ jobs:
         run: ctest --test-dir build --output-on-failure --parallel 3 --timeout 1800
 
   windows:
-    name: Windows MSVC Release
+    name: Windows MSVC Release (${{ matrix.headers }})
     runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        headers: [include-tree, single-header]
     steps:
       - uses: actions/checkout@v4
+      - name: Generate the single header
+        if: matrix.headers == 'single-header'
+        shell: bash
+        run: |
+          python scripts/amalgamate.py --output build-dist/radixkit.hpp
+          echo "SINGLE_HEADER_ARG=-DRADIXKIT_SINGLE_HEADER=build-dist/radixkit.hpp" >> "$GITHUB_ENV"
       - name: Configure
-        run: cmake -S . -B build -DRADIXKIT_BUILD_STRESS_TESTS=ON
+        # bash, because PowerShell splits -DNAME=path.hpp at the dot.
+        shell: bash
+        run: cmake -S . -B build ${{ env.SINGLE_HEADER_ARG }} -DRADIXKIT_BUILD_STRESS_TESTS=ON
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
@@ -131,5 +161,3 @@ jobs:
         run: python3 scripts/check_package.py
       - name: Audit release tree
         run: python3 scripts/audit_release.py
-      - name: Build and test the single header
-        run: CXX=g++ python3 scripts/amalgamate.py --check
