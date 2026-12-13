@@ -83,7 +83,7 @@ def headline(n):
         else:
             ratio = f"{rk / bv:.1f}x slower"
         name = LABEL.get(bm, bm)
-        out.append(f"| {title} | {fmt(std)} | {name} {fmt(bv)} | {fmt(rk)} | {ratio} |")
+        out.append(f"| {title} | {fmt(std)} | {fmt(bv)} ({name}) | {fmt(rk)} | {ratio} |")
     return "\n".join(out)
 
 

@@ -32,15 +32,15 @@ Records are 16 bytes: a 32- or 64-bit key and a 64-bit payload.
 
 | Task | `std::` | Fastest alternative | **RadixKit** | RadixKit vs. fastest |
 |---|---:|---|---:|---|
-| Sort 32-bit keys | 67.2 | vqsort 4.16 | 5.42 | 1.3x slower |
-| Sort 64-bit keys | 68.8 | vqsort 9.56 | 11.6 | 1.2x slower |
-| Sort `double` | 75.8 | x86-simd-sort 9.13 | 14.7 | 1.6x slower |
-| Sort records, 32-bit key | 71.5 | spreadsort 53.2 | 24.6 | **2.2x faster** |
-| Sort records, 64-bit key | 73.2 | spreadsort 70.2 | 24.9 | **2.8x faster** |
-| Stable sort records, 64-bit key | 106.8 | spinsort 97.5 | 43.2 | **2.3x faster** |
-| Median (`nth_element`), 32-bit keys | 5.80 | vqsort 0.50 | 3.63 | 7.3x slower |
-| Median (`nth_element`), records | 11.1 | pdqselect 4.82 | 8.50 | 1.8x slower |
-| Smallest 100, sorted, 32-bit keys | 0.80 | x86-simd-sort 0.44 | 0.67 | 1.5x slower |
+| Sort 32-bit keys | 67.2 | 4.16 (vqsort) | 5.42 | 1.3x slower |
+| Sort 64-bit keys | 68.8 | 9.56 (vqsort) | 11.6 | 1.2x slower |
+| Sort `double` | 75.8 | 9.13 (x86-simd-sort) | 14.7 | 1.6x slower |
+| Sort records, 32-bit key | 71.5 | 53.2 (spreadsort) | 24.6 | **2.2x faster** |
+| Sort records, 64-bit key | 73.2 | 70.2 (spreadsort) | 24.9 | **2.8x faster** |
+| Stable sort records, 64-bit key | 106.8 | 97.5 (spinsort) | 43.2 | **2.3x faster** |
+| Median (`nth_element`), 32-bit keys | 5.80 | 0.50 (vqsort) | 3.63 | 7.3x slower |
+| Median (`nth_element`), records | 11.1 | 4.82 (pdqselect) | 8.50 | 1.8x slower |
+| Smallest 100, sorted, 32-bit keys | 0.80 | 0.44 (x86-simd-sort) | 0.67 | 1.5x slower |
 
 "Fastest alternative" is the fastest of every library above except ska_sort.
 
