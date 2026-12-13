@@ -86,8 +86,9 @@ void partition_counted(span<Record> values, std::size_t selected, Pred pred) {
 
 template<selection_mode Mode, class Record, class Key>
 void radix_select(span<Record> values, std::size_t rank, Key key) {
-    constexpr bool largest = Mode == selection_mode::largest_prefix;
-    constexpr bool prefix_only = Mode != selection_mode::nth;
+    // static: MSVC in C++17 mode rejects captured constexpr locals in if constexpr.
+    static constexpr bool largest = Mode == selection_mode::largest_prefix;
+    static constexpr bool prefix_only = Mode != selection_mode::nth;
     using K = remove_cvref_t<std::invoke_result_t<Key, const Record&>>;
     static_assert(std::is_same_v<K, std::uint32_t> || std::is_same_v<K, std::uint64_t>);
     static_assert(std::is_trivially_copyable_v<Record>);
