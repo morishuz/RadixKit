@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.2.0)
+## 0.2.0 (2026-12-13)
 
 Breaking changes:
 
@@ -26,6 +26,17 @@ Improvements:
   (32-bit keys), selected at run time without compiler flags: 1.4–3.5x faster
   on random 1M–10M keys, within about 1.25–1.6x of Highway's vqsort. Define
   `RADIXKIT_DISABLE_SIMD` to use only the radix kernels.
+- Already sorted or reversed input takes a sampled shortcut for every key and
+  record type, including 32-bit keys and `stable_sort` (sorted 1M `uint32_t`:
+  11.4 to 0.35 ns per element).
+- `float` and `double` keys are sorted and selected in place as their unsigned
+  order images instead of being decoded on every access (random 1M floats:
+  22.9 to 8.0 ns per element).
+- `top_k`, `partial_sort` and `nth_element` use bounded heap selection whenever
+  k <= n/1024, and radix selection partitions each level branchlessly when the
+  split is balanced (median of 10M `uint32_t`: 67 to 17 ms).
+- On x86-64, LSD passes over at least 16 MB of records write with non-temporal
+  stores, 20–35% faster on random 10M-element inputs.
 - The sort benchmark can compare with vqsort (`-DRADIXKIT_BENCH_VQSORT=ON`).
 - README rewritten as a short overview. Documentation is now `docs/API.md`,
   `docs/PERFORMANCE.md` (with new x86-64 results), `docs/DESIGN.md` and
