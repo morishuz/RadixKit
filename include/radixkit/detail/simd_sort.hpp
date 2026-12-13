@@ -200,7 +200,8 @@ struct ops<std::uint32_t> {
     static V bor(V a, V b) { return _mm512_or_si512(a, b); }
     static V sign_fill(V v) { return _mm512_srai_epi32(v, 31); }
     static V set_above(V v, V test, V limit) {
-        return _mm512_mask_mov_epi32(v, _mm512_cmpgt_epu32_mask(test, limit), _mm512_set1_epi32(-1));
+        return _mm512_mask_mov_epi32(v, _mm512_cmpgt_epu32_mask(test, limit),
+                                     _mm512_set1_epi32(-1));
     }
     static T image(T x) { return x; }
     static V min(V a, V b) { return _mm512_min_epu32(a, b); }
@@ -252,7 +253,8 @@ struct ops<std::uint64_t> {
     static V bor(V a, V b) { return _mm512_or_si512(a, b); }
     static V sign_fill(V v) { return _mm512_srai_epi64(v, 63); }
     static V set_above(V v, V test, V limit) {
-        return _mm512_mask_mov_epi64(v, _mm512_cmpgt_epu64_mask(test, limit), _mm512_set1_epi64(-1));
+        return _mm512_mask_mov_epi64(v, _mm512_cmpgt_epu64_mask(test, limit),
+                                     _mm512_set1_epi64(-1));
     }
     static T image(T x) { return x; }
     static V min(V a, V b) { return _mm512_min_epu64(a, b); }
@@ -309,7 +311,9 @@ struct ops<std::uint32_t> {
     static V bor(V a, V b) { return _mm256_or_si256(a, b); }
     static V sign_fill(V v) { return _mm256_srai_epi32(v, 31); }
     // test and limit must be below 2^31 here (signed comparison).
-    static V set_above(V v, V test, V limit) { return _mm256_or_si256(v, _mm256_cmpgt_epi32(test, limit)); }
+    static V set_above(V v, V test, V limit) {
+        return _mm256_or_si256(v, _mm256_cmpgt_epi32(test, limit));
+    }
     static T image(T x) { return x; }
     static V min(V a, V b) { return _mm256_min_epu32(a, b); }
     static V max(V a, V b) { return _mm256_max_epu32(a, b); }
@@ -362,7 +366,9 @@ struct ops<std::uint64_t> {
     static V bor(V a, V b) { return _mm256_or_si256(a, b); }
     static V sign_fill(V v) { return _mm256_cmpgt_epi64(_mm256_setzero_si256(), v); }
     // test and limit must be below 2^63 here (signed comparison).
-    static V set_above(V v, V test, V limit) { return _mm256_or_si256(v, _mm256_cmpgt_epi64(test, limit)); }
+    static V set_above(V v, V test, V limit) {
+        return _mm256_or_si256(v, _mm256_cmpgt_epi64(test, limit));
+    }
     static T image(T x) { return x; }
     static V flip(V v) {
         return _mm256_xor_si256(v,

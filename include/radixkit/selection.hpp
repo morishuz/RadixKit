@@ -78,8 +78,7 @@ void with_plain_image(span<T> values, sort_order order, F&& f) {
 template<class U>
 void radix_select_image(span<U> image, std::size_t nth) {
     identity_key key;
-    if (!select_near_end(image, nth, key))
-        radix_select<selection_mode::nth>(image, nth, key);
+    if (!select_near_end(image, nth, key)) radix_select<selection_mode::nth>(image, nth, key);
 }
 
 // Rank nth of plain keys: the vector quickselect compares order images in

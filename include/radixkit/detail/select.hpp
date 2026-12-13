@@ -159,8 +159,8 @@ std::size_t partition_blocks(span<Record> values, Pred pred) {
         if (left_next == left_count) first += block;
         if (right_next == right_count) last -= block;
     }
-    return std::size_t(
-        std::partition(values.begin() + first, values.begin() + last, pred) - values.begin());
+    return std::size_t(std::partition(values.begin() + first, values.begin() + last, pred) -
+                       values.begin());
 }
 
 // Sample selection for large ranges: two sample keys bracketing the target's
@@ -200,7 +200,8 @@ bool sample_select(span<Record>& values, std::size_t& rank, Key& key) {
         std::size_t below = 0, through = n;
         if (rank < n / 2) {
             if (has_high)
-                through = partition_blocks(values, [&](const Record& r) { return image(r) <= high; });
+                through =
+                    partition_blocks(values, [&](const Record& r) { return image(r) <= high; });
             if (has_low && rank < through)
                 below = partition_blocks(values.first(through),
                                          [&](const Record& r) { return image(r) < low; });

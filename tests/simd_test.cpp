@@ -185,7 +185,8 @@ int check_selection(std::size_t& checks, std::size_t max_n) {
                 auto less = [&](T a, T b) { return order_image(a, order) < order_image(b, order); };
                 auto expected = input;
                 std::sort(expected.begin(), expected.end(), less);
-                for (std::size_t k : {std::size_t(1), n / 1000 + 1, n / 3, n / 2, n - n / 7, n - 1}) {
+                for (std::size_t k :
+                     {std::size_t(1), n / 1000 + 1, n / 3, n / 2, n - n / 7, n - 1}) {
                     auto a = input;
                     radixkit::nth_element(a, k, order);
                     bool ok = order_image(a[k], order) == order_image(expected[k], order);

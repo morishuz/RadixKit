@@ -462,8 +462,8 @@ inline bool quickselect(T* data, std::size_t& first, std::size_t& n, std::size_t
     constexpr std::size_t base = std::size_t(O::base_vectors) * O::W;
     constexpr std::size_t max_samples = 64;
     std::uint64_t state = 0x9E3779B97F4A7C15ull ^ n;
-    int budget = simd_select_round_limit >= 0 ? simd_select_round_limit
-                                              : 2 * simd_common::bit_width(n);
+    int budget =
+        simd_select_round_limit >= 0 ? simd_select_round_limit : 2 * simd_common::bit_width(n);
     while (n > base) {
         if (--budget < 0) return false;
         T* a = data + first;
