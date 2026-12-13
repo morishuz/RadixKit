@@ -38,9 +38,9 @@ Records are 16 bytes: a 32- or 64-bit key and a 64-bit payload.
 | Sort records, 32-bit key | 71.5 | 53.2 (spreadsort) | 24.6 | **2.2x faster** |
 | Sort records, 64-bit key | 73.2 | 70.2 (spreadsort) | 24.9 | **2.8x faster** |
 | Stable sort records, 64-bit key | 106.8 | 97.5 (spinsort) | 43.2 | **2.3x faster** |
-| Median (`nth_element`), 32-bit keys | 5.80 | 0.50 (vqsort) | 3.63 | 7.3x slower |
-| Median (`nth_element`), records | 11.1 | 4.82 (pdqselect) | 8.50 | 1.8x slower |
-| Smallest 100, sorted, 32-bit keys | 0.80 | 0.44 (x86-simd-sort) | 0.67 | 1.5x slower |
+| Median (`nth_element`), 32-bit keys | 7.19 | 0.34 (vqsort) | 0.47 | 1.4x slower |
+| Median (`nth_element`), records | 13.3 | 6.14 (pdqselect) | 3.88 | **1.6x faster** |
+| Smallest 100, sorted, 32-bit keys | 0.42 | 0.31 (x86-simd-sort) | 0.18 | **1.7x faster** |
 
 "Fastest alternative" is the fastest of every library above except ska_sort.
 
@@ -49,19 +49,27 @@ Records are 16 bytes: a 32- or 64-bit key and a 64-bit payload.
 - **Sorting plain keys:** the SIMD sorts (vqsort, x86-simd-sort) are about
   1.2–1.4x faster on integers and `float`, and about 1.6x faster on `double`.
   RadixKit's own SIMD quicksort is 2–12x faster than pdqsort and `std::sort`.
-- **Selection on plain keys:** x86-simd-sort and vqsort are 3–7x faster for
-  `nth_element` on random keys, and RadixKit's `nth_element` is very slow on
-  sorted, nearly sorted or heavily duplicated input (7–10 ns per element against
-  under 1 ns for the best). `partial_sort` on `float` and `double` is 5–16x
-  slower than the best.
-- **`nth_element` on records:** pdqselect is about 2x faster.
+- **Selection on plain keys:** for `nth_element` on random keys, vqsort and
+  x86-simd-sort are about 1.2–1.4x faster; on sorted or duplicate-heavy keys
+  they are within about 1.2x either way. For the smallest 100 of 10M keys,
+  RadixKit is fastest except on `double`, where x86-simd-sort is about 1.05x
+  faster.
+- **`nth_element` on records:** pdqselect is about 1.3x faster on sorted and
+  2–3x faster on nearly sorted records, 1.5–2x faster at 1,000 records, and
+  about 1.3x faster on random 32-bit-key records at 100K. At 10M, RadixKit is
+  1.2–1.6x faster on random and duplicate-heavy records.
 - **Small record sorts:** at 1,000 records with 64-bit keys, pdqsort and
   spinsort are 2–2.5x faster.
 - **Nearly sorted or heavily duplicated records:** pdqsort is 1.5–2x faster.
 
 RadixKit is fastest for sorting and stable sorting of records at 100K elements
-and above (2–8x faster than the best alternative for stable sorts), and for
-already sorted input.
+and above (2–8x faster than the best alternative for stable sorts), for
+already sorted input, for `partial_sort` with small `k`, and for `nth_element`
+on large random records.
+
+The selection rows (`nth_element` and `partial_sort`) were measured again after
+the selection rewrite in December 2026, with every competitor, on the same
+harness and machine type; the sort rows are from the earlier run.
 
 The full results (every type, distribution and size of 1K, 100K and 10M) and the
 harness are in
@@ -141,59 +149,59 @@ and [benchmarks/x86-2026-12](benchmarks/x86-2026-12/README.md).
 
 |  | `std::nth_element` | pdqselect | Floyd-Rivest | x86-simd-sort | vqsort | **RadixKit** |
 |---|---:|---:|---:|---:|---:|---:|
-| `uint32_t` | 5.80 | 1.54 | 4.41 | 0.53 | **0.50** | 3.63 |
-| `uint64_t` | 8.71 | 3.43 | 4.83 | 1.65 | **1.43** | 3.85 |
-| `float` | 7.86 | 2.08 | 4.61 | **0.29** | 0.45 | 1.87 |
-| `double` | 9.21 | 2.92 | 5.25 | **1.44** | 1.91 | 7.90 |
-| 32-bit key + payload | 7.48 | **4.13** | 5.55 | – | – | 8.48 |
-| 64-bit key + payload | 11.1 | **4.82** | 5.71 | – | – | 8.50 |
+| `uint32_t` | 7.19 | 1.75 | 5.58 | 0.37 | **0.34** | 0.47 |
+| `uint64_t` | 10.9 | 2.46 | 6.03 | 1.05 | **0.79** | 1.00 |
+| `float` | 10.4 | 2.70 | 6.26 | **0.36** | 0.54 | 0.51 |
+| `double` | 11.4 | 3.25 | 6.43 | **1.05** | 1.36 | 1.28 |
+| 32-bit key + payload | 9.19 | 5.65 | 7.64 | – | – | **4.08** |
+| 64-bit key + payload | 13.3 | 6.14 | 7.04 | – | – | **3.88** |
 
 ### Median (`nth_element`), `uint32_t`, by size
 
 |  | `std::nth_element` | pdqselect | Floyd-Rivest | x86-simd-sort | vqsort | **RadixKit** |
 |---|---:|---:|---:|---:|---:|---:|
-| 1K | 1.07 | 1.32 | 1.40 | 0.55 | **0.51** | 1.44 |
-| 100K | 5.41 | 0.87 | 4.58 | **0.25** | 0.28 | 1.29 |
-| 10M | 5.80 | 1.54 | 4.41 | 0.53 | **0.50** | 3.63 |
+| 1K | 1.33 | 1.75 | 1.87 | 0.75 | **0.68** | 0.79 |
+| 100K | 7.00 | 1.10 | 6.23 | **0.28** | 0.35 | 0.33 |
+| 10M | 7.19 | 1.75 | 5.58 | 0.37 | **0.34** | 0.47 |
 
 ### Median (`nth_element`), `uint32_t`, 10M elements, by distribution
 
 |  | `std::nth_element` | pdqselect | Floyd-Rivest | x86-simd-sort | vqsort | **RadixKit** |
 |---|---:|---:|---:|---:|---:|---:|
-| Uniform random | 5.80 | 1.54 | 4.41 | 0.53 | **0.50** | 3.63 |
-| 256 distinct values | 5.48 | 1.40 | 4.41 | **0.47** | 0.50 | 2.39 |
-| Zipf-like (many duplicates) | 5.36 | 4.28 | 6.34 | **0.23** | 0.28 | 9.80 |
-| Already sorted | 0.86 | **0.38** | 0.40 | 0.79 | 0.81 | 7.10 |
-| Nearly sorted (1% swapped) | 0.86 | 0.44 | **0.44** | **0.44** | 0.52 | 6.49 |
+| Uniform random | 7.19 | 1.75 | 5.58 | 0.37 | **0.34** | 0.47 |
+| 256 distinct values | 6.97 | 1.68 | 5.73 | **0.34** | 0.36 | 0.34 |
+| Zipf-like (many duplicates) | 7.01 | 6.23 | 8.72 | **0.29** | 0.32 | 0.36 |
+| Already sorted | 1.46 | 0.49 | 0.40 | **0.33** | 0.44 | 0.36 |
+| Nearly sorted (1% swapped) | 1.57 | 0.52 | 0.69 | **0.37** | 0.49 | 0.39 |
 
 ### Smallest 100, sorted (`partial_sort`), 10M uniform random elements
 
 |  | `std::partial_sort` | pdqpartial_sort | Floyd-Rivest | x86-simd-sort | vqsort | **RadixKit** |
 |---|---:|---:|---:|---:|---:|---:|
-| `uint32_t` | 0.80 | 1.52 | 0.52 | **0.44** | 0.51 | 0.67 |
-| `uint64_t` | 1.32 | 2.20 | 1.04 | 1.19 | 1.13 | **0.86** |
-| `float` | 0.50 | 1.42 | 0.41 | **0.28** | 0.43 | 4.58 |
-| `double` | **1.05** | 2.10 | 1.21 | 1.10 | 1.60 | 5.23 |
-| 32-bit key + payload | 1.45 | 3.82 | **1.40** | – | – | 1.43 |
-| 64-bit key + payload | **1.61** | 3.38 | 1.65 | – | – | 1.61 |
+| `uint32_t` | 0.42 | 1.70 | 0.59 | 0.31 | 0.35 | **0.18** |
+| `uint64_t` | 1.47 | 2.31 | 1.27 | 0.99 | 0.85 | **0.80** |
+| `float` | 0.64 | 1.85 | 0.68 | 0.35 | 0.51 | **0.27** |
+| `double` | 1.36 | 2.50 | 1.36 | **1.02** | 1.57 | 1.08 |
+| 32-bit key + payload | 2.30 | 5.52 | 1.92 | – | – | **1.29** |
+| 64-bit key + payload | 2.12 | 4.06 | 1.83 | – | – | **1.45** |
 
 ### Smallest 100, sorted (`partial_sort`), `uint32_t`, by size
 
 |  | `std::partial_sort` | pdqpartial_sort | Floyd-Rivest | x86-simd-sort | vqsort | **RadixKit** |
 |---|---:|---:|---:|---:|---:|---:|
-| 1K | 2.81 | 1.42 | 1.41 | 0.64 | **0.58** | 1.52 |
-| 100K | 0.40 | 0.83 | 0.76 | **0.23** | 0.25 | 0.87 |
-| 10M | 0.80 | 1.52 | 0.52 | **0.44** | 0.51 | 0.67 |
+| 1K | 3.36 | 1.80 | 2.14 | 0.84 | **0.76** | 0.76 |
+| 100K | 0.49 | 1.13 | 1.03 | 0.25 | 0.35 | **0.17** |
+| 10M | 0.42 | 1.70 | 0.59 | 0.31 | 0.35 | **0.18** |
 
 ### Smallest 100, sorted (`partial_sort`), `uint32_t`, 10M elements, by distribution
 
 |  | `std::partial_sort` | pdqpartial_sort | Floyd-Rivest | x86-simd-sort | vqsort | **RadixKit** |
 |---|---:|---:|---:|---:|---:|---:|
-| Uniform random | 0.80 | 1.52 | 0.52 | **0.44** | 0.51 | 0.67 |
-| 256 distinct values | 0.59 | 1.19 | 0.52 | 0.46 | 0.45 | **0.45** |
-| Zipf-like (many duplicates) | 0.32 | 3.67 | 3.06 | **0.21** | 0.22 | 0.30 |
-| Already sorted | 0.81 | 1.29 | **0.56** | 0.85 | 0.57 | 0.64 |
-| Nearly sorted (1% swapped) | 0.76 | 1.02 | 0.47 | **0.41** | **0.41** | 0.49 |
+| Uniform random | 0.42 | 1.70 | 0.59 | 0.31 | 0.35 | **0.18** |
+| 256 distinct values | 0.41 | 1.41 | 0.67 | 0.33 | 0.36 | **0.20** |
+| Zipf-like (many duplicates) | 0.40 | 5.66 | 4.62 | 0.26 | 0.25 | **0.15** |
+| Already sorted | 0.40 | 0.82 | 0.77 | 0.43 | 0.29 | **0.19** |
+| Nearly sorted (1% swapped) | 0.42 | 1.01 | 0.45 | 0.35 | 0.46 | **0.16** |
 
 ## Apple M1
 

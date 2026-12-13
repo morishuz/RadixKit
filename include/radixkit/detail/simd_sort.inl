@@ -246,9 +246,12 @@ inline void small_sort(T* a, std::size_t n) {
 // so that each side always has room for U full unmasked stores; the n % W
 // tail keys and the held vectors are placed with scalar code at the end.
 // Reading U vectors per step amortizes the unpredictable choice of side.
-template<bool Inclusive, class T>
+//
+// O supplies the comparisons. ops<T> compares stored keys directly; a
+// key_view compares an order image computed in registers, and pivot_key is
+// then an image too.
+template<bool Inclusive, class T, class O = ops<T>>
 inline std::size_t partition(T* a, std::size_t n, T pivot_key) {
-    using O = ops<T>;
     using V = typename O::V;
     constexpr std::size_t W = O::W;
     constexpr std::size_t U = O::unroll;
@@ -312,10 +315,12 @@ inline std::size_t partition(T* a, std::size_t n, T pivot_key) {
     }
     for (std::size_t i = 0; i < count; ++i) {
         const T x = held[i];
-        if (Inclusive ? x <= pivot_key : x < pivot_key)
-            *write_left++ = x;
+        const T key = O::image(x);
+        // memcpy: a may hold floats viewed through their bit patterns.
+        if (Inclusive ? key <= pivot_key : key < pivot_key)
+            std::memcpy(write_left++, &x, sizeof(T));
         else
-            *--write_right = x;
+            std::memcpy(--write_right, &x, sizeof(T));
     }
     return std::size_t(write_left - a);
 }
@@ -373,4 +378,125 @@ inline void quicksort(T* a, std::size_t n) {
     std::uint64_t state = 0x9E3779B97F4A7C15ull ^ n;
     const int budget = 2 * simd_common::bit_width(n);
     quicksort_rec(a, n, budget, state);
+}
+
+// ---- Selection.
+
+// Compares stored keys through an order-preserving image computed in
+// registers: Float maps IEEE 754 bit patterns to unsigned order (every NaN to
+// the largest image, as key_codec does), then Mask is applied (the sign bit
+// for signed integers, all bits for descending order). Signed, descending and
+// floating-point keys therefore need no rewriting pass over memory.
+template<class T, bool Float, T Mask>
+struct key_view : ops<T> {
+    using O = ops<T>;
+    using V = typename O::V;
+    static constexpr T sign = T(T(1) << (sizeof(T) * 8 - 1));
+    static constexpr T infinity = sizeof(T) == 4 ? T(0x7F800000u) : T(0x7FF0000000000000ull);
+    static bool is_nan(T x) { return Float && T(x & ~sign) > infinity; }
+    static T image(T x) {
+        if constexpr (Float)
+            x = is_nan(x) ? T(~T(0)) : T(x ^ (T(T(0) - (x >> (sizeof(T) * 8 - 1))) | sign));
+        return T(x ^ Mask);
+    }
+    // Inverse of image for keys that are not NaN.
+    static T restore(T u) {
+        u = T(u ^ Mask);
+        if constexpr (Float) u = (u & sign) ? T(u & ~sign) : T(~u);
+        return u;
+    }
+    static V image(V v) {
+        if constexpr (Float) {
+            const V flipped = O::bxor(v, O::bor(O::sign_fill(v), O::set1(sign)));
+            const V magnitude = O::bxor(O::bor(v, O::set1(sign)), O::set1(sign));
+            v = O::set_above(flipped, magnitude, O::set1(infinity));
+        }
+        if constexpr (Mask != 0) v = O::bxor(v, O::set1(Mask));
+        return v;
+    }
+    static unsigned below(V v, V p) { return O::below(image(v), p); }
+    static unsigned not_above(V v, V p) { return O::not_above(image(v), p); }
+};
+
+template<class O, class T>
+inline T load_image(const T* p) {
+    T x;
+    std::memcpy(&x, p, sizeof(T));
+    return O::image(x);
+}
+
+// Sorts n <= base keys by their images.
+template<class O, class T>
+inline void small_sort_view(T* a, std::size_t n) {
+    if constexpr (std::is_same_v<O, ops<T>>) {
+        small_sort(a, n);
+    } else {
+        T buffer[std::size_t(O::base_vectors) * O::W];
+        std::memcpy(buffer, a, n * sizeof(T));
+        bool nan = false;
+        for (std::size_t i = 0; i < n; ++i)
+            nan |= O::is_nan(buffer[i]);
+        if (nan) {
+            // NaN images do not restore to the original bits: sort the keys.
+            std::sort(buffer, buffer + n, [](T x, T y) { return O::image(x) < O::image(y); });
+        } else {
+            for (std::size_t i = 0; i < n; ++i)
+                buffer[i] = O::image(buffer[i]);
+            small_sort(buffer, n);
+            for (std::size_t i = 0; i < n; ++i)
+                buffer[i] = O::restore(buffer[i]);
+        }
+        std::memcpy(a, buffer, n * sizeof(T));
+    }
+}
+
+// Moves the key of rank k (zero-based, by image) to a[k], with no greater key
+// before it and no smaller key after it. Each round partitions around a
+// sample key at about the target's relative rank and keeps only the side that
+// holds k. When the pivot repeats in the sample (or is the minimum), keys
+// equal to it are split off as well, so duplicate-heavy input converges.
+// Returns false if the round budget runs out; [first, first + n) then still
+// holds rank k, which the caller finishes another way.
+template<class T, class O = ops<T>>
+inline bool quickselect(T* data, std::size_t& first, std::size_t& n, std::size_t& k) {
+    constexpr std::size_t base = std::size_t(O::base_vectors) * O::W;
+    constexpr std::size_t max_samples = 64;
+    std::uint64_t state = 0x9E3779B97F4A7C15ull ^ n;
+    int budget = simd_select_round_limit >= 0 ? simd_select_round_limit
+                                              : 2 * simd_common::bit_width(n);
+    while (n > base) {
+        if (--budget < 0) return false;
+        T* a = data + first;
+        // Small ranges use one vector of samples so that pivoting stays cheap.
+        const std::size_t samples = n >= (std::size_t(1) << 16) ? max_samples : 16;
+        T sample[max_samples];
+        for (std::size_t i = 0; i < samples; ++i) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            sample[i] = load_image<O>(a + ((state >> 32) * n >> 32));
+        }
+        small_sort(sample, samples);
+        const std::size_t at = std::min(samples - 2, std::max<std::size_t>(1, k * samples / n));
+        const T pivot = sample[at];
+        const bool repeated = sample[at - 1] == pivot || sample[at + 1] == pivot;
+        const std::size_t low = partition<false, T, O>(a, n, pivot);
+        if (k < low) {
+            n = low;
+            continue;
+        }
+        first += low;
+        n -= low;
+        k -= low;
+        if ((low == 0 || repeated) && n > base) {
+            // Every remaining key is >= pivot: peel off those equal to it.
+            const std::size_t equal = partition<true, T, O>(data + first, n, pivot);
+            if (k < equal) return true;
+            first += equal;
+            n -= equal;
+            k -= equal;
+        }
+    }
+    small_sort_view<O>(data + first, n);
+    return true;
 }

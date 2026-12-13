@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -154,6 +155,62 @@ void suite() {
                 check(input, n - 1 - distance);
             }
         }
+    }
+    // Large ranges take sample selection before radix selection: ordered,
+    // reversed, duplicate-heavy and skewed inputs, ranks across the range.
+    for (std::size_t n : {std::size_t(140001), std::size_t(1000003)}) {
+        for (unsigned pattern = 0; pattern < (n > 200000 ? 2u : 7u); ++pattern) {
+            std::vector<T> input(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto r = rng();
+                K v = static_cast<K>(r);
+                switch (pattern) {
+                case 1:
+                    v = static_cast<K>(r % 5);
+                    break;
+                case 2:
+                    v = K(i);
+                    break;
+                case 3:
+                    v = K(n - i);
+                    break;
+                case 4: // heavy-tailed: mostly small values, many duplicates
+                    v = K(1.0 / (std::ldexp(double(r >> 11), -53) + 1e-7));
+                    break;
+                case 5: // nearly sorted
+                    v = r % 100 ? K(i) : static_cast<K>(r);
+                    break;
+                case 6: // two values at the extremes
+                    v = (r & 1) ? ~K(0) : K(0);
+                    break;
+                }
+                if constexpr (std::is_integral_v<T>)
+                    input[i] = v;
+                else
+                    input[i] = {v, i};
+            }
+            for (std::size_t rank : {n / 100, n / 3, n / 2, n - n / 10})
+                check(input, rank);
+        }
+    }
+    // Two long runs of equal keys spanning the middle, shuffled: ranks at
+    // and beside each run boundary.
+    {
+        const std::size_t n = 140001, ones = n / 2, twos = n / 6;
+        std::vector<K> keys(n);
+        for (std::size_t i = 0; i < n; ++i)
+            keys[i] = i < ones ? K(1) : i < ones + twos ? K(2) : K(3 + rng() % 1000);
+        std::shuffle(keys.begin(), keys.end(), rng);
+        std::vector<T> input(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            if constexpr (std::is_integral_v<T>)
+                input[i] = keys[i];
+            else
+                input[i] = {keys[i], i}; // payload IDs in input order
+        }
+        for (std::size_t edge : {ones, ones + twos})
+            for (std::size_t rank : {edge - 1, edge, edge + 1})
+                check(input, rank);
     }
     // Exhaustive three-symbol arrays, all ranks and counts.
     for (std::size_t n = 0, power = 1; n <= 6; ++n, power *= 3)

@@ -34,6 +34,11 @@ enum class simd_isa : int { none = 0, avx2 = 1, avx512 = 2 };
 // what the CPU and OS support.
 inline simd_isa simd_level_cap = simd_isa::avx512;
 
+// When non-negative, the number of partition rounds a vector selection may
+// take before it hands the rest to radix selection (by default, twice the
+// bit width of the input size). Tests set it to exercise that hand-off.
+inline int simd_select_round_limit = -1;
+
 #if defined(RADIXKIT_SIMD_X86)
 inline simd_isa detect_simd_isa() {
     unsigned a = 0, b = 0, c = 0, d = 0;
@@ -191,6 +196,13 @@ struct ops<std::uint32_t> {
     static V load(const T* p) { return _mm512_loadu_si512(p); }
     static void store(T* p, V v) { _mm512_storeu_si512(p, v); }
     static V set1(T x) { return _mm512_set1_epi32(int(x)); }
+    static V bxor(V a, V b) { return _mm512_xor_si512(a, b); }
+    static V bor(V a, V b) { return _mm512_or_si512(a, b); }
+    static V sign_fill(V v) { return _mm512_srai_epi32(v, 31); }
+    static V set_above(V v, V test, V limit) {
+        return _mm512_mask_mov_epi32(v, _mm512_cmpgt_epu32_mask(test, limit), _mm512_set1_epi32(-1));
+    }
+    static T image(T x) { return x; }
     static V min(V a, V b) { return _mm512_min_epu32(a, b); }
     static V max(V a, V b) { return _mm512_max_epu32(a, b); }
     template<int X>
@@ -236,6 +248,13 @@ struct ops<std::uint64_t> {
     static V load(const T* p) { return _mm512_loadu_si512(p); }
     static void store(T* p, V v) { _mm512_storeu_si512(p, v); }
     static V set1(T x) { return _mm512_set1_epi64(static_cast<long long>(x)); }
+    static V bxor(V a, V b) { return _mm512_xor_si512(a, b); }
+    static V bor(V a, V b) { return _mm512_or_si512(a, b); }
+    static V sign_fill(V v) { return _mm512_srai_epi64(v, 63); }
+    static V set_above(V v, V test, V limit) {
+        return _mm512_mask_mov_epi64(v, _mm512_cmpgt_epu64_mask(test, limit), _mm512_set1_epi64(-1));
+    }
+    static T image(T x) { return x; }
     static V min(V a, V b) { return _mm512_min_epu64(a, b); }
     static V max(V a, V b) { return _mm512_max_epu64(a, b); }
     template<int X>
@@ -286,6 +305,12 @@ struct ops<std::uint32_t> {
     static V load(const T* p) { return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p)); }
     static void store(T* p, V v) { _mm256_storeu_si256(reinterpret_cast<__m256i*>(p), v); }
     static V set1(T x) { return _mm256_set1_epi32(int(x)); }
+    static V bxor(V a, V b) { return _mm256_xor_si256(a, b); }
+    static V bor(V a, V b) { return _mm256_or_si256(a, b); }
+    static V sign_fill(V v) { return _mm256_srai_epi32(v, 31); }
+    // test and limit must be below 2^31 here (signed comparison).
+    static V set_above(V v, V test, V limit) { return _mm256_or_si256(v, _mm256_cmpgt_epi32(test, limit)); }
+    static T image(T x) { return x; }
     static V min(V a, V b) { return _mm256_min_epu32(a, b); }
     static V max(V a, V b) { return _mm256_max_epu32(a, b); }
     template<int X>
@@ -333,6 +358,12 @@ struct ops<std::uint64_t> {
     static V load(const T* p) { return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p)); }
     static void store(T* p, V v) { _mm256_storeu_si256(reinterpret_cast<__m256i*>(p), v); }
     static V set1(T x) { return _mm256_set1_epi64x(static_cast<long long>(x)); }
+    static V bxor(V a, V b) { return _mm256_xor_si256(a, b); }
+    static V bor(V a, V b) { return _mm256_or_si256(a, b); }
+    static V sign_fill(V v) { return _mm256_cmpgt_epi64(_mm256_setzero_si256(), v); }
+    // test and limit must be below 2^63 here (signed comparison).
+    static V set_above(V v, V test, V limit) { return _mm256_or_si256(v, _mm256_cmpgt_epi64(test, limit)); }
+    static T image(T x) { return x; }
     static V flip(V v) {
         return _mm256_xor_si256(v,
                                 _mm256_set1_epi64x(static_cast<long long>(0x8000000000000000ull)));
@@ -407,6 +438,40 @@ bool simd_sort(T* data, std::size_t n) {
 #else
     (void)data;
     (void)n;
+    return false;
+#endif
+}
+
+// Selects rank k with the best available vector kernel, comparing keys by
+// the image described by key_view<T, Float, Mask> (for Float, NaNs order
+// after +infinity before Mask applies). Returns false when no
+// kernel is available ([first, first + n) is then untouched) or when the
+// kernel gives up; in both cases [first, first + n) holds rank k afterwards.
+template<class T, bool Float, T Mask>
+bool simd_select(T* data, std::size_t& first, std::size_t& n, std::size_t& k) {
+    static_assert(std::is_same_v<T, std::uint32_t> || std::is_same_v<T, std::uint64_t>);
+#if defined(RADIXKIT_SIMD_X86)
+    switch (simd_level()) {
+    case simd_isa::avx512:
+        if constexpr (!Float && Mask == 0)
+            return simd_avx512::quickselect(data, first, n, k);
+        else
+            return simd_avx512::quickselect<T, simd_avx512::key_view<T, Float, Mask>>(data, first,
+                                                                                      n, k);
+    case simd_isa::avx2:
+        if constexpr (!Float && Mask == 0)
+            return simd_avx2::quickselect(data, first, n, k);
+        else
+            return simd_avx2::quickselect<T, simd_avx2::key_view<T, Float, Mask>>(data, first, n,
+                                                                                  k);
+    default:
+        return false;
+    }
+#else
+    (void)data;
+    (void)first;
+    (void)n;
+    (void)k;
     return false;
 #endif
 }

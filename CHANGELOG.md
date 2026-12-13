@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+Improvements:
+
+- Selection on plain keys (`nth_element`, `partial_sort`, `top_k` for integers
+  and floats, either order) uses a vectorized quickselect on x86-64 with AVX2 or
+  AVX-512. Median of 10M `uint32_t`: 3.6 to 0.47 ns per element; on sorted,
+  nearly sorted or duplicate-heavy input, 6.5–10 to 0.34–0.39 ns per element.
+  Floats are compared as order images in registers instead of being rewritten
+  in memory.
+- Selection on records first checks for ordered input, and ranges above 64K
+  elements take sample selection with block partitions before radix
+  selection. Median of 10M 16-byte records: 8.5 to 3.9 ns per element (sorted:
+  14 to 2.1).
+- The radix selection histogram uses four interleaved counters and finds the
+  varying bytes in the same pass, so runs of equal digits no longer serialize.
+- Bounded heap selection (k <= n/1024) tests blocks of elements against the
+  heap maximum without branches, and `float`/`double` key encoding is branch
+  free: `partial_sort` of the smallest 100 of 10M `float`s, 4.6 to 0.27 ns per
+  element.
+
 ## 0.2.0 (2026-12-13)
 
 Breaking changes:

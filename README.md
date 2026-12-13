@@ -78,17 +78,17 @@ vqsort and miniselect.
 | Sort records, 32-bit key | 71.5 | 53.2 (spreadsort) | 24.6 | **2.2x faster** |
 | Sort records, 64-bit key | 73.2 | 70.2 (spreadsort) | 24.9 | **2.8x faster** |
 | Stable sort records, 64-bit key | 106.8 | 97.5 (spinsort) | 43.2 | **2.3x faster** |
-| Median (`nth_element`), 32-bit keys | 5.80 | 0.50 (vqsort) | 3.63 | 7.3x slower |
-| Median (`nth_element`), records | 11.1 | 4.82 (pdqselect) | 8.50 | 1.8x slower |
-| Smallest 100, sorted, 32-bit keys | 0.80 | 0.44 (x86-simd-sort) | 0.67 | 1.5x slower |
+| Median (`nth_element`), 32-bit keys | 7.19 | 0.34 (vqsort) | 0.47 | 1.4x slower |
+| Median (`nth_element`), records | 13.3 | 6.14 (pdqselect) | 3.88 | **1.6x faster** |
+| Smallest 100, sorted, 32-bit keys | 0.42 | 0.31 (x86-simd-sort) | 0.18 | **1.7x faster** |
 
 RadixKit is fastest at sorting records of 100K elements and more, with or
-without stability, and on already sorted input. On plain integer and float keys
-it uses an in-place vectorized quicksort (AVX2 or AVX-512, chosen at run time)
-that is within 1.2–1.6x of the dedicated SIMD sorts, which handle plain keys
-only. Selection
-on plain keys is where it trails most. Every size, distribution and library is
-in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+without stability, and on already sorted input, and at selecting from large
+record arrays. On plain integer and float keys it uses an in-place vectorized
+quicksort and quickselect (AVX2 or AVX-512, chosen at run time) that is within
+1.2–1.6x of the dedicated SIMD sorts for sorting and within 1.2–1.4x for
+`nth_element`; those libraries handle plain keys only. Every size,
+distribution and library is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Install
 

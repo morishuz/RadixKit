@@ -59,10 +59,27 @@ Inputs under 128 elements use `std::sort` or `std::stable_sort`.
 
 ## Selection
 
-`nth_element` and `top_k` run an MSD radix select: histogram the top digit,
-then follow only the bucket that contains the requested rank. Ranks near either
-end use a small heap kept inside the input. Neither allocates.
+Ranks near either end (within n/1024 of it) use a small heap kept inside the
+input; a vectorizable block test against the heap maximum skips most elements.
+Other ranks depend on the element type:
+
+- **Plain keys** (integers and floats) on x86-64 with AVX2 or AVX-512 use a
+  vectorized quickselect built on the sort's partition kernel. Each round
+  partitions around a sample key near the target's relative rank and keeps
+  the side that holds it; a pivot that repeats in the sample also splits off
+  its equal keys, so duplicate-heavy input converges. Signed, descending and
+  floating-point keys are compared through their order images computed in
+  registers (NaNs last), so nothing is rewritten in memory.
+- **Records** (and plain keys without vector kernels) first check for input
+  already in order. Ranges above 64K elements then take sample selection: two
+  sample keys bracketing the target split the range with two block
+  partitions (BlockQuicksort style), leaving a few percent that holds the
+  target; runs of keys equal to a bracket are split off. The rest is finished
+  by MSD radix selection: histogram one digit, follow only the bucket that
+  holds the rank.
+
 `partial_sort` selects the first `k` elements and then sorts only that prefix.
+None of the selection paths allocates.
 
 ## Code layout
 
@@ -79,6 +96,6 @@ end use a small heap kept inside the input. Neither allocates.
 | `detail/dispatch.hpp` | Routing by key type, order and stability |
 | `detail/simd_sort.hpp` | CPU detection and AVX-512/AVX2 vector operations |
 | `detail/simd_sort.inl` | Vectorized quicksort, included once per instruction set |
-| `detail/select.hpp` | Radix select, heap select and partial sort |
+| `detail/select.hpp` | Heap, sample and radix selection, and partial sort |
 
 Headers under `detail/` are internal and may change in any release.

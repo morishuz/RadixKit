@@ -58,9 +58,11 @@ struct key_codec<T, std::enable_if_t<floating_key<T>>> {
     // NaN, whatever its sign or payload, maps to the largest image and so sorts
     // after +infinity; NaNs compare equal to each other.
     static bits encode(T value) noexcept {
+        // Branch-free: the sign of random input is unpredictable.
         const auto b = detail::bit_cast<bits>(value);
-        if ((b & ~sign) > infinity) return ~bits{0};
-        return (b & sign) ? ~b : (b | sign);
+        const auto flip = static_cast<bits>(bits{0} - (b >> (sizeof(bits) * 8 - 1))) | sign;
+        const auto nan = static_cast<bits>(bits{0} - bits((b & ~sign) > infinity));
+        return static_cast<bits>((b ^ flip) | nan);
     }
 };
 

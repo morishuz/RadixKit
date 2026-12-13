@@ -3,6 +3,8 @@
 // unroll) and on distributions that stress duplicate and pivot handling.
 #include <radixkit/radixkit.hpp>
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -93,6 +95,146 @@ int check_public(std::size_t& checks) {
     }
     return failures;
 }
+
+// Order image used as the selection reference: key_codec's total order (NaNs
+// after +infinity, -0 before +0), inverted for descending order.
+template<class T>
+auto order_image(T v, radixkit::sort_order order) {
+    auto image = radixkit::detail::key_codec<T>::encode(v);
+    return order == radixkit::sort_order::descending ? decltype(image)(~image) : image;
+}
+
+template<class T>
+auto bits_of(const std::vector<T>& v) {
+    using U = typename radixkit::detail::key_codec<T>::bits;
+    std::vector<U> out(v.size());
+    if (!v.empty()) std::memcpy(out.data(), v.data(), v.size() * sizeof(T));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+template<class T>
+T draw_plain(int dist, std::size_t i, std::size_t n, std::mt19937_64& rng) {
+    const auto r = rng();
+    if constexpr (std::is_floating_point_v<T>) {
+        switch (dist) {
+        case 0:
+            return T(std::ldexp(double(r >> 11), -53) * 2 - 1);
+        case 1: { // specials: signed zeros, infinities, NaNs of both signs
+            static const T specials[] = {T(0.0),
+                                         T(-0.0),
+                                         std::numeric_limits<T>::infinity(),
+                                         -std::numeric_limits<T>::infinity(),
+                                         std::numeric_limits<T>::quiet_NaN(),
+                                         -std::numeric_limits<T>::quiet_NaN(),
+                                         T(1.5),
+                                         T(-1.5)};
+            return specials[r % 8];
+        }
+        case 2:
+            return T(double(r % 4));
+        case 3:
+            return T(double(i));
+        case 4:
+            return T(double(n - i)) * T(-1);
+        default:
+            // Mostly finite with a sprinkling of NaNs carrying payloads.
+            if (r % 50 == 0) {
+                using U = typename radixkit::detail::key_codec<T>::bits;
+                U b = radixkit::detail::key_codec<T>::infinity | U(1 + (r >> 40) % 1000);
+                if (r & 2) b |= radixkit::detail::key_codec<T>::sign;
+                T out;
+                std::memcpy(&out, &b, sizeof(T));
+                return out;
+            }
+            return T(std::int64_t(r % 2001) - 1000);
+        }
+    } else {
+        switch (dist) {
+        case 0:
+            return T(r);
+        case 1:
+            return T(r & 3);
+        case 2:
+            return T(i % 17 == 0 ? r : 7);
+        case 3:
+            return T(i);
+        case 4:
+            return T(n - i);
+        default:
+            return T((r & 1) ? std::numeric_limits<T>::max() : std::numeric_limits<T>::min());
+        }
+    }
+}
+
+// nth_element, partial_sort and top_k on plain keys against a reference
+// order, in both orders, for every size class of the vector selection.
+template<class T>
+int check_selection(std::size_t& checks, std::size_t max_n) {
+    using radixkit::sort_order;
+    std::mt19937_64 rng(777);
+    int failures = 0;
+    for (std::size_t n : {300, 1000, 4097, 70001}) {
+        if (n > max_n) break;
+        for (int dist = 0; dist < 6; ++dist) {
+            std::vector<T> input(n);
+            for (std::size_t i = 0; i < n; ++i)
+                input[i] = draw_plain<T>(dist, i, n, rng);
+            const auto input_bits = bits_of(input);
+            for (auto order : {sort_order::ascending, sort_order::descending}) {
+                auto less = [&](T a, T b) { return order_image(a, order) < order_image(b, order); };
+                auto expected = input;
+                std::sort(expected.begin(), expected.end(), less);
+                for (std::size_t k : {std::size_t(1), n / 1000 + 1, n / 3, n / 2, n - n / 7, n - 1}) {
+                    auto a = input;
+                    radixkit::nth_element(a, k, order);
+                    bool ok = order_image(a[k], order) == order_image(expected[k], order);
+                    for (std::size_t i = 0; ok && i < n; ++i)
+                        ok = i < k ? !less(a[k], a[i]) : !less(a[i], a[k]);
+                    ok = ok && bits_of(a) == input_bits;
+
+                    auto p = input;
+                    radixkit::partial_sort(p, k, order);
+                    for (std::size_t i = 0; ok && i < k; ++i)
+                        ok = order_image(p[i], order) == order_image(expected[i], order);
+                    ok = ok && bits_of(p) == input_bits;
+
+                    if (order == sort_order::descending) {
+                        auto t = input;
+                        radixkit::top_k(t, k);
+                        std::vector<T> prefix(t.begin(), t.begin() + std::ptrdiff_t(k));
+                        std::sort(prefix.begin(), prefix.end(), less);
+                        for (std::size_t i = 0; ok && i < k; ++i)
+                            ok = order_image(prefix[i], order) == order_image(expected[i], order);
+                        ok = ok && bits_of(t) == input_bits;
+                    }
+                    ++checks;
+                    if (!ok) {
+                        std::cerr << "simd selection " << sizeof(T) * 8
+                                  << (std::is_floating_point_v<T> ? "f" : "i") << " n=" << n
+                                  << " dist=" << dist << " k=" << k << " order=" << int(order)
+                                  << " wrong\n";
+                        ++failures;
+                    }
+                }
+            }
+        }
+    }
+    return failures;
+}
+
+template<class T>
+int check_all_selection(std::size_t& checks) {
+    int failures = check_selection<T>(checks, 70001);
+    // Round limits force the hand-off to radix selection, before and after
+    // some partitioning.
+    for (int limit : {0, 1, 2}) {
+        radixkit::detail::simd_select_round_limit = limit;
+        failures += check_selection<T>(checks, 4097);
+    }
+    radixkit::detail::simd_select_round_limit = -1;
+    return failures;
+}
 } // namespace
 
 RADIXKIT_TEST_SUITE(simd) {
@@ -113,6 +255,12 @@ RADIXKIT_TEST_SUITE(simd) {
         failures += check_public<std::int64_t>(checks);
         failures += check_public<float>(checks);
         failures += check_public<double>(checks);
+        failures += check_all_selection<std::uint32_t>(checks);
+        failures += check_all_selection<std::uint64_t>(checks);
+        failures += check_all_selection<std::int32_t>(checks);
+        failures += check_all_selection<std::int64_t>(checks);
+        failures += check_all_selection<float>(checks);
+        failures += check_all_selection<double>(checks);
     }
     std::cout << "simd: highest level " << int(available) << ", " << checks << " checks\n";
     return failures != 0;
