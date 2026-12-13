@@ -11,6 +11,14 @@ Breaking changes:
 - `sort` is a single template over contiguous ranges instead of twelve concrete
   `std::span` overloads, so `&radixkit::sort` no longer names a function.
 
+Compatibility:
+
+- RadixKit now needs only C++17 (was C++20). The CMake target requires
+  `cxx_std_17`. Overloads are constrained with `enable_if` instead of concepts,
+  so they still drop out of overload resolution for unsupported types. Under
+  C++20 the internals use `std::span` and `<bit>` as before; speed is unchanged.
+  Any contiguous range with `std::data` and `std::size` is accepted, as before.
+
 Improvements:
 
 - Plain keys (integers and floats, any order, `sort` and `stable_sort`) use a

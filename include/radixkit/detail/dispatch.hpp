@@ -15,7 +15,7 @@ namespace radixkit::detail {
 // insertion repair moves records only past strictly greater keys, so it is
 // stable. On false, values are a permutation of the input (still stable).
 template<bool Stable, class Record, class Key>
-bool presorted_shortcut(std::span<Record> values, Key& key) {
+bool presorted_shortcut(span<Record> values, Key& key) {
     const auto n = values.size();
     if (n < 4096) return false;
     constexpr std::size_t samples = 32;
@@ -43,21 +43,21 @@ bool presorted_shortcut(std::span<Record> values, Key& key) {
 // Full sorting and prefix sorting enter through the same dispatcher. Only plain
 // keys with our identity extractor may use the key-only champion/reconstruction.
 template<class Record, class Key>
-    requires encoded_projection<Record, std::remove_reference_t<Key>>
-void sort_projected(std::span<Record> values, Key&& key) {
-    using KeyType = std::remove_cvref_t<decltype(key(std::declval<const Record&>()))>;
-    if constexpr (unsigned_key<Record> && std::same_as<std::remove_cvref_t<Key>, default_key>) {
-        if constexpr (std::same_as<Record, std::uint32_t>) {
+void sort_projected(span<Record> values, Key&& key) {
+    static_assert(encoded_projection<Record, std::remove_reference_t<Key>>);
+    using KeyType = remove_cvref_t<decltype(key(std::declval<const Record&>()))>;
+    if constexpr (unsigned_key<Record> && std::is_same_v<remove_cvref_t<Key>, default_key>) {
+        if constexpr (std::is_same_v<Record, std::uint32_t>) {
             if (!presorted_shortcut<false>(values, key) && !vector_sort(values))
                 scatter_radix_sort(values);
         } else {
-            adaptive_frontend(values, identity_key{}, [](std::span<Record> part) {
+            adaptive_frontend(values, identity_key{}, [](span<Record> part) {
                 if (!vector_sort(part)) sort_kernel(part, identity_key{});
             });
         }
     } else {
         // The 64-bit adaptive front end has its own order checks.
-        if constexpr (std::same_as<KeyType, std::uint32_t>) {
+        if constexpr (std::is_same_v<KeyType, std::uint32_t>) {
             if (!presorted_shortcut<false>(values, key)) radix64_sort(values, key);
         } else {
             adaptive_sort(values, key);
@@ -65,11 +65,12 @@ void sort_projected(std::span<Record> values, Key&& key) {
     }
 }
 
-template<unsigned_key T>
-void sort_with_policy(std::span<T> values, sort_policy policy) {
+template<class T>
+void sort_with_policy(span<T> values, sort_policy policy) {
+    static_assert(unsigned_key<T>);
     if (policy == sort_policy::adaptive) {
         adaptive_key_sort(values);
-    } else if constexpr (std::same_as<T, std::uint32_t>) {
+    } else if constexpr (std::is_same_v<T, std::uint32_t>) {
         scatter_radix_sort(values);
     } else {
         sort_kernel(values, identity_key{});
@@ -82,8 +83,8 @@ void sort_with_policy(std::span<T> values, sort_policy policy) {
 // stable sorting always uses the plain LSD kernel, and std::stable_sort where
 // that kernel would otherwise fall back to the unstable std::sort.
 template<class Record, class Key>
-    requires encoded_projection<Record, std::remove_reference_t<Key>>
-void stable_sort_projected(std::span<Record> values, Key&& key) {
+void stable_sort_projected(span<Record> values, Key&& key) {
+    static_assert(encoded_projection<Record, std::remove_reference_t<Key>>);
     const auto n = values.size();
     if (n < 128 || n > std::numeric_limits<std::uint32_t>::max()) {
         std::stable_sort(values.begin(), values.end(),
@@ -99,14 +100,14 @@ void stable_sort_projected(std::span<Record> values, Key&& key) {
 // signed integer may be accessed through its corresponding unsigned type. The
 // guard restores the caller's values even when the kernel throws bad_alloc.
 template<class T, class F>
-    requires(unsigned_key<T> || signed_key<T>)
-void with_unsigned_image(std::span<T> values, sort_order order, F&& f) {
+void with_unsigned_image(span<T> values, sort_order order, F&& f) {
+    static_assert(unsigned_key<T> || signed_key<T>);
     using U = typename key_codec<T>::bits;
     static_assert(sizeof(U) == sizeof(T) && alignof(U) == alignof(T));
     U mask = 0;
     if constexpr (signed_key<T>) mask = key_codec<T>::sign;
     if (order == sort_order::descending) mask = static_cast<U>(~mask);
-    std::span<U> image(reinterpret_cast<U*>(values.data()), values.size());
+    span<U> image(reinterpret_cast<U*>(values.data()), values.size());
     if (!mask) {
         f(image);
         return;
@@ -133,8 +134,9 @@ void with_unsigned_image(std::span<T> values, sort_order order, F&& f) {
 // back, so the kernels never read a float through an integer lvalue. Equal
 // non-NaN images are bit-identical floats, so stability is implied. The guard
 // restores the caller's floats even when the kernel throws bad_alloc.
-template<bool StableNaNs, floating_key T, class F>
-void with_float_image(std::span<T> values, sort_order order, F&& f) {
+template<bool StableNaNs, class T, class F>
+void with_float_image(span<T> values, sort_order order, F&& f) {
+    static_assert(floating_key<T>);
     using codec = key_codec<T>;
     using U = typename codec::bits;
     static_assert(sizeof(U) == sizeof(T) && alignof(U) == alignof(T));
@@ -153,7 +155,7 @@ void with_float_image(std::span<T> values, sort_order order, F&& f) {
     auto numbers = descending ? values.subspan(nans) : values.first(values.size() - nans);
     const U invert = descending ? ~U{0} : U{0};
     for (auto& v : numbers) {
-        const auto b = std::bit_cast<U>(v);
+        const auto b = detail::bit_cast<U>(v);
         ::new (static_cast<void*>(&v))
             U(static_cast<U>(((b & codec::sign) ? ~b : (b | codec::sign)) ^ invert));
     }
@@ -167,16 +169,16 @@ void with_float_image(std::span<T> values, sort_order order, F&& f) {
                 const U u = image[i] ^ invert;
                 const U b =
                     (u & codec::sign) ? static_cast<U>(u & ~codec::sign) : static_cast<U>(~u);
-                ::new (static_cast<void*>(image + i)) T(std::bit_cast<T>(b));
+                ::new (static_cast<void*>(image + i)) T(detail::bit_cast<T>(b));
             }
         }
     } guard{image, numbers.size(), invert};
-    f(std::span<U>(image, numbers.size()));
+    f(span<U>(image, numbers.size()));
 }
 
 // Default-extractor full sort for every plain key type and record type.
 template<bool Stable, class T>
-void sort_default(std::span<T> values, sort_order order) {
+void sort_default(span<T> values, sort_order order) {
     if constexpr (unsigned_key<T> || signed_key<T>) {
         // Equal integer keys are indistinguishable, so stability is implied.
         with_unsigned_image(values, order,

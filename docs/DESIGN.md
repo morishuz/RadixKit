@@ -72,7 +72,8 @@ end use a small heap kept inside the input. Neither allocates.
 | `types.hpp` | Version, `sort_order`, `sort_policy`, `key_value32`/`key_value64` |
 | `sort.hpp` | `sort`, `stable_sort` and their `_by_key` forms |
 | `selection.hpp` | `nth_element`, `partial_sort`, `top_k` and their `_by_key` forms |
-| `detail/key.hpp` | Key concepts and order-preserving key mappings |
+| `detail/key.hpp` | Key and range traits, order-preserving key mappings |
+| `detail/compat.hpp` | C++17 stand-ins for `std::span` and `<bit>`; forwards to the standard ones under C++20 |
 | `detail/lsd.hpp` | The LSD radix core |
 | `detail/adaptive.hpp` | Sampling front ends and shortcuts |
 | `detail/dispatch.hpp` | Routing by key type, order and stability |

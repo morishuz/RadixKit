@@ -23,7 +23,7 @@ option(RADIXKIT_BENCH_VQSORT "Download Google Highway and add vqsort to the sort
 add_library(radixkit INTERFACE)
 add_library(radixkit::radixkit ALIAS radixkit)
 include(GNUInstallDirs)
-target_compile_features(radixkit INTERFACE cxx_std_20)
+target_compile_features(radixkit INTERFACE cxx_std_17)
 target_include_directories(radixkit INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
@@ -42,9 +42,18 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/radixkitConfig.cmake
   ${CMAKE_CURRENT_BINARY_DIR}/radixkitConfigVersion.cmake
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/radixkit)
 
+# The library needs C++17. Development targets default to C++20 because the
+# test suites use std::span and concepts; radixkit_cxx17_test and the example
+# pin C++17 so the headers stay C++17-clean.
 function(radixkit_executable target source)
+  cmake_parse_arguments(PARSE_ARGV 2 arg "" "STANDARD" "")
+  if(NOT arg_STANDARD)
+    set(arg_STANDARD 20)
+  endif()
   add_executable(${target} ${source})
   target_link_libraries(${target} PRIVATE radixkit::radixkit)
+  set_target_properties(${target} PROPERTIES CXX_STANDARD ${arg_STANDARD}
+    CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4)
   else()
@@ -65,10 +74,12 @@ if(RADIXKIT_BUILD_TESTS)
   foreach(suite IN LISTS radixkit_suites)
     add_test(NAME radixkit_${suite} COMMAND radixkit_tests ${suite})
   endforeach()
+  radixkit_executable(radixkit_cxx17_test tests/cxx17_test.cpp STANDARD 17)
+  add_test(NAME radixkit_cxx17 COMMAND radixkit_cxx17_test)
 endif()
 
 if(RADIXKIT_BUILD_EXAMPLES)
-  radixkit_executable(radixkit_example examples/basic.cpp)
+  radixkit_executable(radixkit_example examples/basic.cpp STANDARD 17)
 endif()
 
 if(RADIXKIT_BUILD_STRESS_TESTS)
