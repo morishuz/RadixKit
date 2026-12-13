@@ -85,13 +85,17 @@ temporary memory. Results, Apple M1 numbers and how to reproduce them are in
 
 ## Install
 
-RadixKit is header-only and needs a C++20 compiler.
+RadixKit is header-only with no dependencies and needs a C++20 compiler.
+Copy [`include/radixkit`](include/radixkit) into your project and include it:
 
-**Single header:** download `radixkit.hpp` from the
-[latest release](https://github.com/morishuz/RadixKit/releases) and
-`#include "radixkit.hpp"`.
+```cpp
+#include <radixkit/radixkit.hpp>
+```
 
-**CMake:**
+Each [release](https://github.com/morishuz/RadixKit/releases) also ships the
+library as one file, `radixkit.hpp`.
+
+**Optional: CMake.** Fetch it and link the `radixkit::radixkit` target:
 
 ```cmake
 include(FetchContent)
@@ -99,8 +103,6 @@ FetchContent_Declare(radixkit GIT_REPOSITORY https://github.com/morishuz/RadixKi
 FetchContent_MakeAvailable(radixkit)
 target_link_libraries(your_target PRIVATE radixkit::radixkit)
 ```
-
-`add_subdirectory` and an installed `find_package(radixkit CONFIG)` work the same way.
 
 ## Documentation
 
