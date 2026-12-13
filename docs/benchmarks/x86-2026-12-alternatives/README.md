@@ -10,10 +10,12 @@
   must match it byte for byte.
 
 The `nth_element` and `partial_sort` rows were measured again after the
-selection rewrite (same harness, compiler and machine type; all competitors
-re-run). Competitor times differ from the original run by up to about 30% in
-either direction (cloud VM variance), so compare within a task rather than
-across tasks.
+selection rewrite, and the `sort` and `stable_sort` rows after the sort
+rewrite (same harness, compiler and machine type; all competitors re-run each
+time; the `uint64_t` and `double` sort rows are the faster of two complete
+runs for every method). Competitor times differ between runs by up to about
+30% in either direction (cloud VM variance), so compare within a task rather
+than across tasks.
 
 [results.csv](results.csv) has columns `task,type,dist,n,method,ns_per_element`.
 [tables.py](tables.py) turns it into the tables in [PERFORMANCE.md](../../PERFORMANCE.md).

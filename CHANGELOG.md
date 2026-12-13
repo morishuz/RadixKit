@@ -4,6 +4,26 @@
 
 Improvements:
 
+- The plain-key SIMD quicksort reads eight vectors per partition step on large
+  ranges, compresses straight to memory on Intel CPUs, picks pivots from
+  per-lane medians of whole vectors, finishes a side made only of pivot keys
+  without another pass, and loads partial vectors with masked loads.
+  `float` and `double` are converted to order images inside the kernel instead
+  of in three extra passes. 10M random keys, ns per element on the benchmark
+  VM, before and after: `uint32_t` 6.3 to 5.3, `uint64_t` 13.7 to 11.4,
+  `float` 7.8 to 5.3, `double` 17.1 to 10.2.
+- Nearly sorted input (sampled keys mostly ascending) is sorted, in unstable
+  sorts, by pulling out the misplaced elements, radix sorting them and merging
+  them back: 10M records with 1% swapped, 28.7 to 6.2 ns per element;
+  `uint32_t`, 6.6 to 2.6.
+- Records with a 64-bit key below 256K elements (32-bit key below 2K) are
+  sorted on AVX-512 by packing key and index into one word for the vector
+  sort, which is stable: 1K random records 18.2 to 6.6, 100K 24.4 to 14.3
+  (`stable_sort` 24.8 to 11.9) ns per element.
+- Inputs under 4,096 elements check for sorted order first (sorted 1K
+  records: 8.6 to 0.66), and records with heavy-tailed keys are counted over a
+  sampled dense range with the outliers set aside (10M Zipf-like records: 26.0
+  to 14.0). 32-bit-key records now use the same front end as 64-bit ones.
 - Selection on plain keys (`nth_element`, `partial_sort`, `top_k` for integers
   and floats, either order) uses a vectorized quickselect on x86-64 with AVX2 or
   AVX-512. Median of 10M `uint32_t`: 3.6 to 0.47 ns per element; on sorted,

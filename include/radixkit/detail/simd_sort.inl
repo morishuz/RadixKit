@@ -61,21 +61,70 @@ inline void bitonic_sort(typename ops<T>::V* v) {
     }
 }
 
+// Float codec flags. The quicksort can sort IEEE 754 bit patterns in place:
+// the first pass over the keys converts them to unsigned order images
+// (codec_encode) and every finished piece is converted back as it is stored
+// (codec_decode), so floats need no separate conversion passes.
+constexpr unsigned codec_encode = 1, codec_decode = 2;
+
+template<class T, unsigned Codec>
+inline typename ops<T>::V encode_keys(typename ops<T>::V v) {
+    if constexpr ((Codec & codec_encode) != 0)
+        return ops<T>::float_image(v);
+    else
+        return v;
+}
+template<class T, unsigned Codec>
+inline typename ops<T>::V decode_keys(typename ops<T>::V v) {
+    if constexpr ((Codec & codec_decode) != 0)
+        return ops<T>::float_bits(v);
+    else
+        return v;
+}
+template<class T>
+inline T float_image_scalar(T x) {
+    constexpr T sign = T(1) << (sizeof(T) * 8 - 1);
+    return (x & sign) ? T(~x) : T(x | sign);
+}
+template<class T>
+inline T float_bits_scalar(T u) {
+    constexpr T sign = T(1) << (sizeof(T) * 8 - 1);
+    return (u & sign) ? T(u & ~sign) : T(~u);
+}
+
+// Loads vector p of the n keys at a, padding missing lanes with the maximum
+// key (image), and stores it back without touching memory past a + n.
+template<class T, unsigned Codec = 0>
+inline typename ops<T>::V load_padded(const T* a, std::size_t n, std::size_t p) {
+    using O = ops<T>;
+    constexpr T top = std::numeric_limits<T>::max();
+    const std::size_t begin = p * O::W;
+    if (begin + O::W <= n) return encode_keys<T, Codec>(O::load(a + begin));
+    if (begin >= n) return O::set1(top);
+    // The fill is the bit pattern whose image is the maximum.
+    constexpr T fill = (Codec & codec_encode) ? T(top >> 1) : top;
+    return encode_keys<T, Codec>(O::load_partial(a + begin, n - begin, fill));
+}
+template<class T, unsigned Codec = 0>
+inline void store_clipped(T* a, std::size_t n, std::size_t p, typename ops<T>::V v) {
+    using O = ops<T>;
+    const std::size_t begin = p * O::W;
+    if (begin + O::W <= n)
+        O::store(a + begin, decode_keys<T, Codec>(v));
+    else if (begin < n)
+        O::store_partial(a + begin, decode_keys<T, Codec>(v), n - begin);
+}
+
 // Sorts n <= N * W keys, padded with the maximum key.
-template<class T, int N>
+template<class T, int N, unsigned Codec = 0>
 inline void sort_vectors(T* a, std::size_t n) {
     using O = ops<T>;
-    constexpr int W = O::W;
-    alignas(64) T buffer[N * W];
-    std::memcpy(buffer, a, n * sizeof(T));
-    std::fill(buffer + n, buffer + N * W, std::numeric_limits<T>::max());
     typename O::V v[N];
     for (int p = 0; p < N; ++p)
-        v[p] = O::load(buffer + p * W);
+        v[p] = load_padded<T, Codec>(a, n, p);
     bitonic_sort<T, N>(v);
     for (int p = 0; p < N; ++p)
-        O::store(buffer + p * W, v[p]);
-    std::memcpy(a, buffer, n * sizeof(T));
+        store_clipped<T, Codec>(a, n, p, v[p]);
 }
 
 // ---- Column-major network for N >= W vectors. Key i lives in vector i % N,
@@ -194,50 +243,50 @@ inline void transpose_blocks(typename ops<T>::V* v) {
     }
 }
 
-template<class T, int N>
+template<class T, int N, unsigned Codec = 0>
 inline void sort_columns(T* a, std::size_t n) {
     using O = ops<T>;
     constexpr int W = O::W;
     static_assert(N % W == 0);
-    alignas(64) T buffer[N * W];
-    std::memcpy(buffer, a, n * sizeof(T));
-    std::fill(buffer + n, buffer + N * W, std::numeric_limits<T>::max());
     typename O::V v[N];
     for (int p = 0; p < N; ++p)
-        v[p] = O::load(buffer + p * W);
+        v[p] = load_padded<T, Codec>(a, n, p);
     column_sort<T, N>(v);
     transpose_blocks<T, N>(v);
     constexpr int C = N / W;
     for (int b = 0; b < C; ++b)
         for (int l = 0; l < W; ++l)
-            O::store(buffer + (l * C + b) * W, v[b * W + l]);
-    std::memcpy(a, buffer, n * sizeof(T));
+            store_clipped<T, Codec>(a, n, l * C + b, v[b * W + l]);
 }
 
-template<class T>
+template<class T, unsigned Codec = 0>
 inline void small_sort(T* a, std::size_t n) {
     using O = ops<T>;
     constexpr std::size_t W = O::W;
     constexpr int B = O::base_vectors;
-    if (n < 2) return;
+    if (n < 2) {
+        if constexpr (Codec == codec_decode)
+            if (n == 1) a[0] = float_bits_scalar(a[0]);
+        return;
+    }
     const std::size_t vectors = (n + W - 1) / W;
-    if (vectors <= 1) return sort_vectors<T, 1>(a, n);
+    if (vectors <= 1) return sort_vectors<T, 1, Codec>(a, n);
     if constexpr (W > 2)
-        if (vectors <= 2) return sort_vectors<T, 2>(a, n);
+        if (vectors <= 2) return sort_vectors<T, 2, Codec>(a, n);
     if constexpr (W > 4) {
-        if (vectors <= 4) return sort_vectors<T, 4>(a, n);
+        if (vectors <= 4) return sort_vectors<T, 4, Codec>(a, n);
     } else {
-        if (vectors <= 4) return sort_columns<T, 4>(a, n);
+        if (vectors <= 4) return sort_columns<T, 4, Codec>(a, n);
     }
     if constexpr (W > 8) {
-        if (vectors <= 8) return sort_vectors<T, 8>(a, n);
+        if (vectors <= 8) return sort_vectors<T, 8, Codec>(a, n);
     } else {
-        if (vectors <= 8) return sort_columns<T, 8>(a, n);
+        if (vectors <= 8) return sort_columns<T, 8, Codec>(a, n);
     }
     if constexpr (B >= 16) {
-        if (vectors <= 16) return sort_columns<T, 16>(a, n);
+        if (vectors <= 16) return sort_columns<T, 16, Codec>(a, n);
     }
-    if constexpr (B >= 32) return sort_columns<T, 32>(a, n);
+    if constexpr (B >= 32) return sort_columns<T, 32, Codec>(a, n);
 }
 
 // ---- Partition. Keys for which the predicate holds (key < pivot, or
@@ -246,23 +295,45 @@ inline void small_sort(T* a, std::size_t n) {
 // so that each side always has room for U full unmasked stores; the n % W
 // tail keys and the held vectors are placed with scalar code at the end.
 // Reading U vectors per step amortizes the unpredictable choice of side.
-//
+template<class T>
+struct partition_result {
+    std::size_t low; // keys moved to the front
+    T min, max;      // smallest and largest key; only when tracked
+};
+
+template<class T>
+inline T reduce_lanes(typename ops<T>::V v, bool largest) {
+    using O = ops<T>;
+    alignas(64) T lanes[O::W];
+    O::store(lanes, v);
+    T r = lanes[0];
+    for (int i = 1; i < O::W; ++i)
+        r = largest ? std::max(r, lanes[i]) : std::min(r, lanes[i]);
+    return r;
+}
+
 // O supplies the comparisons. ops<T> compares stored keys directly; a
 // key_view compares an order image computed in registers, and pivot_key is
-// then an image too.
-template<bool Inclusive, class T, class O = ops<T>>
-inline std::size_t partition(T* a, std::size_t n, T pivot_key) {
+// then an image too. With Encode, the keys are IEEE 754 bit patterns that are
+// converted to order images as they are read (O is then ops<T>).
+template<bool Inclusive, std::size_t U, bool Track, bool MemoryCompress, bool Encode = false,
+         class T, class O = ops<T>>
+inline partition_result<T> partition_unrolled(T* a, std::size_t n, T pivot_key) {
     using V = typename O::V;
     constexpr std::size_t W = O::W;
-    constexpr std::size_t U = O::unroll;
     constexpr std::size_t S = U * W;
     const V pivot = O::set1(pivot_key);
+    V vmin = O::set1(std::numeric_limits<T>::max()), vmax = O::set1(T(0));
     const std::size_t tail = n % S;
     alignas(64) T spare[3 * S];
+    constexpr unsigned codec = Encode ? codec_encode : 0;
     std::memcpy(spare + 2 * S, a + n - tail, tail * sizeof(T));
+    if constexpr (Encode)
+        for (std::size_t i = 0; i < tail; ++i)
+            spare[2 * S + i] = float_image_scalar(spare[2 * S + i]);
     for (std::size_t u = 0; u < U; ++u) {
-        O::store(spare + u * W, O::load(a + u * W));
-        O::store(spare + S + u * W, O::load(a + n - tail - S + u * W));
+        O::store(spare + u * W, encode_keys<T, codec>(O::load(a + u * W)));
+        O::store(spare + S + u * W, encode_keys<T, codec>(O::load(a + n - tail - S + u * W)));
     }
     T* read_left = a + S;
     T* read_right = a + n - tail - S;
@@ -276,8 +347,13 @@ inline std::size_t partition(T* a, std::size_t n, T pivot_key) {
         read_left += left ? S : 0;
         read_right -= left ? 0 : S;
         V v[U];
-        for (std::size_t u = 0; u < U; ++u)
-            v[u] = O::load(from + u * W);
+        for (std::size_t u = 0; u < U; ++u) {
+            v[u] = encode_keys<T, codec>(O::load(from + u * W));
+            if constexpr (Track) {
+                vmin = O::min(vmin, v[u]);
+                vmax = O::max(vmax, v[u]);
+            }
+        }
         for (std::size_t u = 0; u < U; ++u) {
             unsigned mask;
             if constexpr (Inclusive)
@@ -285,7 +361,7 @@ inline std::size_t partition(T* a, std::size_t n, T pivot_key) {
             else
                 mask = O::below(v[u], pivot);
             const unsigned low = simd_common::popcount32(mask);
-            O::store_split(v[u], mask, low, write_left, write_right);
+            O::template store_split<MemoryCompress>(v[u], mask, low, write_left, write_right);
             write_left += low;
             write_right -= W - low;
         }
@@ -296,6 +372,10 @@ inline std::size_t partition(T* a, std::size_t n, T pivot_key) {
     std::size_t count = 2 * S + tail;
     for (; count >= W; count -= W, held += W) {
         const V v = O::load(held);
+        if constexpr (Track) {
+            vmin = O::min(vmin, v);
+            vmax = O::max(vmax, v);
+        }
         unsigned mask;
         if constexpr (Inclusive)
             mask = O::not_above(v, pivot);
@@ -303,15 +383,24 @@ inline std::size_t partition(T* a, std::size_t n, T pivot_key) {
             mask = O::below(v, pivot);
         const unsigned low = simd_common::popcount32(mask), high = unsigned(W) - low;
         if (std::size_t(write_right - write_left) >= 2 * W) {
-            O::store_split(v, mask, low, write_left, write_right);
+            O::template store_split<MemoryCompress>(v, mask, low, write_left, write_right);
         } else {
             alignas(64) T scratch[2 * W];
-            O::store_split(v, mask, low, scratch, scratch + 2 * W);
+            O::template store_split<false>(v, mask, low, scratch, scratch + 2 * W);
             std::memcpy(write_left, scratch, low * sizeof(T));
             std::memcpy(write_right - high, scratch + 2 * W - high, high * sizeof(T));
         }
         write_left += low;
         write_right -= high;
+    }
+    T lo = 0, hi = std::numeric_limits<T>::max();
+    if constexpr (Track) {
+        lo = reduce_lanes<T>(vmin, false);
+        hi = reduce_lanes<T>(vmax, true);
+        for (std::size_t i = 0; i < count; ++i) {
+            lo = std::min(lo, held[i]);
+            hi = std::max(hi, held[i]);
+        }
     }
     for (std::size_t i = 0; i < count; ++i) {
         const T x = held[i];
@@ -322,62 +411,198 @@ inline std::size_t partition(T* a, std::size_t n, T pivot_key) {
         else
             std::memcpy(--write_right, &x, sizeof(T));
     }
-    return std::size_t(write_left - a);
+    return {std::size_t(write_left - a), lo, hi};
 }
 
-// Median of a pseudo-random sample, sorted by the base-case network. Small
-// ranges use one vector of samples so that pivoting stays cheap.
+// Wide ranges read eight vectors per step, which hides more of the latency
+// of the compress instructions; short ranges keep four so that fewer keys are
+// held back for the slower cleanup.
+// Track also returns the range's smallest and largest keys.
+template<bool Inclusive, bool Track = false, bool Encode = false, class T, class O = ops<T>>
+inline partition_result<T> partition_range(T* a, std::size_t n, T pivot_key) {
+    constexpr std::size_t W = ops<T>::W;
+    constexpr std::size_t U = 2 * ops<T>::unroll;
+    constexpr std::size_t U0 = ops<T>::unroll;
+    const bool wide = n >= 4 * (2 * U + 1) * W;
+    if (simd_memory_compress())
+        return wide ? partition_unrolled<Inclusive, U, Track, true, Encode, T, O>(a, n, pivot_key)
+                    : partition_unrolled<Inclusive, U0, Track, true, Encode, T, O>(a, n, pivot_key);
+    return wide ? partition_unrolled<Inclusive, U, Track, false, Encode, T, O>(a, n, pivot_key)
+                : partition_unrolled<Inclusive, U0, Track, false, Encode, T, O>(a, n, pivot_key);
+}
+
+template<bool Inclusive, class T, class O = ops<T>>
+inline std::size_t partition(T* a, std::size_t n, T pivot_key) {
+    return partition_range<Inclusive, false, false, T, O>(a, n, pivot_key).low;
+}
+
+// Pivot: the median of per-lane medians of whole vectors loaded at
+// pseudo-random offsets. Everything stays in registers; large ranges use five
+// vectors (median of five per lane), smaller ones three.
 template<class T>
-inline T choose_pivot(const T* a, std::size_t n, std::uint64_t& state) {
-    constexpr std::size_t max_samples = 64;
-    const std::size_t samples = n >= (std::size_t(1) << 16) ? max_samples : 16;
-    T sample[max_samples];
-    for (std::size_t i = 0; i < samples; ++i) {
+struct pivot_choice {
+    T key;
+    bool smallest; // no sampled key is smaller
+    bool largest;  // no sampled key is larger
+};
+
+template<class T, bool Encode = false>
+inline pivot_choice<T> choose_pivot(const T* a, std::size_t n, std::uint64_t& state) {
+    using O = ops<T>;
+    using V = typename O::V;
+    constexpr std::size_t W = O::W;
+    const std::size_t span = n - W + 1;
+    const auto next = [&] {
         state ^= state << 13;
         state ^= state >> 7;
         state ^= state << 17;
-        sample[i] = a[(state >> 32) * n >> 32];
+        return encode_keys < T,
+               Encode ? codec_encode : 0 > (O::load(a + ((state >> 32) * span >> 32)));
+    };
+    const auto exchange = [](V& x, V& y) {
+        const V lo = O::min(x, y);
+        y = O::max(x, y);
+        x = lo;
+    };
+    V m;
+    if (n >= (std::size_t(1) << 14)) {
+        V v0 = next(), v1 = next(), v2 = next(), v3 = next(), v4 = next();
+        // Median of five (Dobbelaere): 7 compare-exchanges, median in v2.
+        exchange(v0, v3);
+        exchange(v1, v4);
+        exchange(v0, v2);
+        exchange(v1, v3);
+        exchange(v0, v1);
+        exchange(v2, v4);
+        exchange(v1, v2);
+        exchange(v3, v4);
+        exchange(v2, v3);
+        m = v2;
+    } else {
+        V v0 = next(), v1 = next(), v2 = next();
+        m = O::max(O::min(v0, v1), O::min(O::max(v0, v1), v2));
     }
-    small_sort(sample, samples);
-    return sample[samples / 2];
+    V v[1] = {m};
+    bitonic_sort<T, 1>(v);
+    alignas(64) T lanes[W];
+    O::store(lanes, v[0]);
+    return {lanes[W / 2], lanes[0] == lanes[W / 2], lanes[W - 1] == lanes[W / 2]};
 }
 
-template<class T>
-inline void quicksort_rec(T* a, std::size_t n, int budget, std::uint64_t& state) {
+// Duplicates: when the pivot is the smallest sampled key, keys <= pivot go
+// left, and a left side of only pivot keys is done. Otherwise keys < pivot go
+// left, and when the pivot is also the largest sampled key, a right side of
+// only pivot keys is done. The partition pass tracks min/max only in these
+// two cases, so a duplicate-heavy range needs no extra pass to strip its
+// pivot keys while distinct keys pay nothing.
+template<class T, bool Float>
+inline void quicksort_rec(T* a, std::size_t n, int budget, std::uint64_t& state, bool raw) {
     using O = ops<T>;
     constexpr std::size_t base = std::size_t(O::base_vectors) * O::W;
+    constexpr unsigned leaf = Float ? codec_decode : 0;
     static_assert((2 * O::unroll + 1) * O::W <= base);
+    // Fills [first, first + count) with copies of the image `key`.
+    const auto fill = [](T* first, std::size_t count, T key) {
+        std::fill_n(first, count, Float ? float_bits_scalar(key) : key);
+    };
     while (n > base) {
         if (--budget < 0) {
-            std::sort(a, a + n);
+            if constexpr (Float) {
+                if (raw)
+                    for (std::size_t i = 0; i < n; ++i)
+                        a[i] = float_image_scalar(a[i]);
+                std::sort(a, a + n);
+                for (std::size_t i = 0; i < n; ++i)
+                    a[i] = float_bits_scalar(a[i]);
+            } else {
+                std::sort(a, a + n);
+            }
             return;
         }
-        const T pivot = choose_pivot(a, n, state);
-        std::size_t low = partition<false>(a, n, pivot);
-        if (low == 0) {
-            // pivot is the minimum: peel off every key equal to it.
-            low = partition<true>(a, n, pivot);
-            a += low;
-            n -= low;
-            continue;
+        pivot_choice<T> pivot;
+        std::size_t low;
+        partition_result<T> r;
+        // Only the first pass over a float range sees raw bit patterns.
+        if constexpr (Float) {
+            if (raw) {
+                raw = false;
+                pivot = choose_pivot<T, true>(a, n, state);
+                r = pivot.smallest  ? partition_range<true, true, true>(a, n, pivot.key)
+                    : pivot.largest ? partition_range<false, true, true>(a, n, pivot.key)
+                                    : partition_range<false, false, true>(a, n, pivot.key);
+            } else {
+                pivot = choose_pivot(a, n, state);
+                r = pivot.smallest  ? partition_range<true, true>(a, n, pivot.key)
+                    : pivot.largest ? partition_range<false, true>(a, n, pivot.key)
+                                    : partition_range<false>(a, n, pivot.key);
+            }
+        } else {
+            pivot = choose_pivot(a, n, state);
+            r = pivot.smallest  ? partition_range<true, true>(a, n, pivot.key)
+                : pivot.largest ? partition_range<false, true>(a, n, pivot.key)
+                                : partition_range<false>(a, n, pivot.key);
+        }
+        low = r.low;
+        if (pivot.smallest) {
+            if (r.min == pivot.key) {
+                // [0, low) holds only pivot keys.
+                if constexpr (Float) fill(a, low, pivot.key);
+                a += low;
+                n -= low;
+                continue;
+            }
+            if (low == n) {
+                // Every key is <= pivot: strip the pivot keys from the end.
+                low = partition<false>(a, n, pivot.key);
+                if constexpr (Float) fill(a + low, n - low, pivot.key);
+                n = low;
+                continue;
+            }
+        } else {
+            if (pivot.largest && r.max == pivot.key) {
+                // [low, n) holds only pivot keys.
+                if constexpr (Float) fill(a + low, n - low, pivot.key);
+                n = low;
+                continue;
+            }
+            if (low == 0) {
+                // pivot is the minimum: peel off every key equal to it.
+                low = partition<true>(a, n, pivot.key);
+                if constexpr (Float) fill(a, low, pivot.key);
+                a += low;
+                n -= low;
+                continue;
+            }
         }
         if (low < n - low) {
-            quicksort_rec(a, low, budget, state);
+            quicksort_rec<T, Float>(a, low, budget, state, false);
             a += low;
             n -= low;
         } else {
-            quicksort_rec(a + low, n - low, budget, state);
+            quicksort_rec<T, Float>(a + low, n - low, budget, state, false);
             n = low;
         }
     }
-    small_sort(a, n);
+    if (raw)
+        small_sort<T, Float ? codec_encode | codec_decode : 0>(a, n);
+    else
+        small_sort<T, leaf>(a, n);
 }
 
 template<class T>
 inline void quicksort(T* a, std::size_t n) {
     std::uint64_t state = 0x9E3779B97F4A7C15ull ^ n;
     const int budget = 2 * simd_common::bit_width(n);
-    quicksort_rec(a, n, budget, state);
+    quicksort_rec<T, false>(a, n, budget, state, false);
+}
+
+// Sorts IEEE 754 bit patterns (NaNs excluded by the caller) by their order
+// images, converting each key exactly once in each direction.
+template<class T>
+inline void quicksort_float(T* a, std::size_t n) {
+    std::uint64_t state = 0x9E3779B97F4A7C15ull ^ n;
+    const int budget = 2 * simd_common::bit_width(n);
+    quicksort_rec<T, true>(a, n, budget, state, true);
 }
 
 // ---- Selection.

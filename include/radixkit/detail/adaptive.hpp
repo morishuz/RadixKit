@@ -63,6 +63,103 @@ bool bounded_order_repair(span<Record> values, Key key, bool descending = false,
     return true;
 }
 
+// Linear order check for inputs too small for sampling to pay off; it stops
+// at the first inversion, so unsorted input costs almost nothing.
+template<class Record, class Key>
+bool small_ordered(span<Record> values, Key& key) {
+    for (std::size_t i = 1; i < values.size(); ++i)
+        if (key(values[i]) < key(values[i - 1])) return false;
+    return true;
+}
+
+// Nearly ascending input (a few percent of records out of place): one pass
+// keeps every record that is ordered against both the last kept record and
+// its successor, compacting those to the front, and moves the rest to a side
+// buffer (also un-keeping a few large keys that turn out to be misplaced); the side buffer is radix
+// sorted and merged back from the end. Not stable. Gives up after n / 8 misplaced records,
+// returning false with values a permutation of the input.
+template<class Record, class Key>
+bool extract_and_merge(span<Record> values, Key& key) {
+    const auto n = values.size();
+    if (n < 2) return true;
+    const std::size_t limit = n / 8;
+    auto side = make_scratch<Record>(limit + 1);
+    std::size_t kept = 0, moved = 0;
+    key_image_t<Record, Key> last = 0; // no key is smaller
+    for (std::size_t i = 0; i < n; ++i) {
+        // Fast path: eight ordered keys that also fit between the last kept
+        // key and the following key are kept as a block.
+        while (n - i > 8) {
+            bool ordered = last <= key(values[i]);
+            for (unsigned j = 0; j < 8; ++j)
+                ordered &= key(values[i + j]) <= key(values[i + j + 1]);
+            if (!ordered) break;
+            last = key(values[i + 7]);
+            if (kept != i) std::copy_n(values.data() + i, 8, values.data() + kept);
+            kept += 8;
+            i += 8;
+        }
+        const Record record = values[i];
+        const auto k = key(record);
+        const bool before_next = i + 1 == n || k <= key(values[i + 1]);
+        std::size_t pop = 0;
+        if (k < last && before_next) {
+            // Up to three adjacent misplaced large keys may have been kept;
+            // if they are all that exceeds k, move them aside instead.
+            while (pop < 4 && pop < kept && key(values[kept - 1 - pop]) > k)
+                ++pop;
+            if (pop == 4) pop = 0;
+        }
+        if (moved + pop + 1 > limit) {
+            std::copy_n(side.get(), moved, values.data() + kept);
+            return false;
+        }
+        if ((last <= k || pop) && before_next) {
+            for (; pop; --pop)
+                side[moved++] = values[--kept];
+            values[kept++] = record;
+            last = k;
+        } else {
+            side[moved++] = record;
+        }
+    }
+    if (!moved) return true;
+    radix64_sort(span<Record>(side.get(), moved), key);
+    // Merge from the end: each side record moves the block of kept records
+    // above it in one copy.
+    std::size_t i = kept, j = moved, w = n;
+    while (j) {
+        const auto k = key(side[j - 1]);
+        std::size_t run = i;
+        while (run && k < key(values[run - 1]))
+            --run;
+        std::copy_backward(values.data() + run, values.data() + i, values.data() + w);
+        w -= i - run;
+        i = run;
+        values[--w] = side[--j];
+    }
+    return true;
+}
+
+// Order check for inputs below the sampling cutoff. Unstable sorts also take
+// the extract-and-merge path when 32 evenly spaced keys show at most two
+// descents, which random input practically never does.
+template<bool Stable, class Record, class Key>
+bool small_presorted(span<Record> values, Key& key) {
+    if (small_ordered(values, key)) return true;
+    if constexpr (!Stable) {
+        const auto n = values.size();
+        if (n >= 256) {
+            const auto step = n / 32;
+            unsigned descents = 0;
+            for (std::size_t i = 1; i < 32; ++i)
+                descents += key(values[i * step]) < key(values[(i - 1) * step]);
+            if (descents <= 2) return extract_and_merge(values, key);
+        }
+    }
+    return false;
+}
+
 // Shared by both front ends below. Samples only choose a strategy; every
 // shortcut is verified on the full input before it is trusted.
 
@@ -181,6 +278,83 @@ bool count_range(span<Record> values, Key& key, std::uint64_t minimum, std::uint
         }
         std::copy_n(scratch.get(), values.size(), values.data());
     }
+    return true;
+}
+
+// Counting sort for a dense key range with a few outliers (heavy-tailed
+// keys): keys in [minimum, minimum + width) are counted, keys below go to a
+// front region and keys above to a back region, each finished by sort_part.
+// The counting pass reads the input before anything moves and gives up
+// (returning false, input unchanged) once more than n / 16 keys fall outside.
+template<class Record, class Key, class Sort>
+bool count_range_with_outliers(span<Record> values, Key& key, std::uint64_t minimum,
+                               std::size_t width, Sort& sort_part) {
+    const auto n = values.size();
+    const std::size_t limit = n / 16;
+    // Bucket 0: below the range; 1..width: in range; width + 1: above.
+    const std::size_t buckets = width + 2;
+    // Four counter lanes break the store-to-load chain on repeated keys.
+    auto lanes = std::make_unique<std::uint32_t[]>(4 * buckets);
+    auto* counts = lanes.get();
+    const auto bucket = [&](std::uint64_t k) -> std::size_t {
+        if (k < minimum) return 0;
+        const auto d = k - minimum;
+        return d < width ? static_cast<std::size_t>(d) + 1 : width + 1;
+    };
+    for (std::size_t begin = 0; begin < n;) {
+        const auto end = std::min(n, begin + 4096);
+        auto i = begin;
+        for (; end - i >= 4; i += 4) {
+            ++counts[bucket(key(values[i]))];
+            ++counts[buckets + bucket(key(values[i + 1]))];
+            ++counts[2 * buckets + bucket(key(values[i + 2]))];
+            ++counts[3 * buckets + bucket(key(values[i + 3]))];
+        }
+        for (; i < end; ++i)
+            ++counts[bucket(key(values[i]))];
+        std::size_t outside = 0;
+        for (unsigned lane = 0; lane < 4; ++lane)
+            outside += counts[lane * buckets] + counts[lane * buckets + width + 1];
+        if (outside > limit) return false;
+        begin = end;
+    }
+    for (std::size_t b = 0; b < buckets; ++b)
+        counts[b] += counts[buckets + b] + counts[2 * buckets + b] + counts[3 * buckets + b];
+    const std::size_t below = counts[0], above = counts[width + 1];
+    if constexpr (std::is_same_v<Record, std::uint64_t> &&
+                  std::is_same_v<remove_cvref_t<Key>, identity_key>) {
+        // Keys only: keep the outliers, then rebuild the counted keys.
+        auto outliers = make_scratch<Record>(below + above + 1);
+        std::size_t low = 0, high = below;
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto k = values[i];
+            const auto b = bucket(k);
+            if (b == 0) outliers[low++] = k;
+            if (b == width + 1) outliers[high++] = k;
+        }
+        std::copy_n(outliers.get(), below, values.data());
+        std::size_t output = below;
+        for (std::size_t b = 1; b <= width; ++b) {
+            std::fill_n(values.data() + output, counts[b], minimum + (b - 1));
+            output += counts[b];
+        }
+        std::copy_n(outliers.get() + below, above, values.data() + output);
+    } else {
+        std::uint32_t offset = 0;
+        for (std::size_t b = 0; b < buckets; ++b) {
+            const auto frequency = counts[b];
+            counts[b] = offset;
+            offset += frequency;
+        }
+        auto scratch = make_scratch<Record>(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto record = values[i];
+            scratch[counts[bucket(key(record))]++] = record;
+        }
+        std::copy_n(scratch.get(), n, values.data());
+    }
+    if (below > 1) sort_part(values.first(below));
+    if (above > 1) sort_part(values.subspan(n - above));
     return true;
 }
 
@@ -308,18 +482,22 @@ void adaptive_frontend(span<Record> values, Key key, Fallback fallback) {
     const auto n = values.size();
     if (n < 2) return;
     if (n < 4096 || n > std::numeric_limits<std::uint32_t>::max()) {
+        if (n < 4096 && small_presorted<false>(values, key)) return;
         fallback(values);
         return;
     }
     auto sample = sample_keys<Record>(values, key);
     constexpr std::size_t sample_size = sample.size();
     bool ascending = true, descending = true;
+    unsigned descents = 0;
     for (std::size_t i = 1; i < sample_size; ++i) {
         ascending &= sample[i - 1] <= sample[i];
         descending &= sample[i - 1] >= sample[i];
+        descents += sample[i - 1] > sample[i];
     }
     if (ascending && descending && all_equal<Record>(values, key, sample[0])) return;
     if (ascending && bounded_order_repair(values, key, false)) return;
+    if (descents <= 2 && !descending && extract_and_merge(values, key)) return;
     if (descending && bounded_order_repair(values, key, true)) {
         std::reverse(values.begin(), values.end());
         return;
@@ -335,6 +513,16 @@ void adaptive_frontend(span<Record> values, Key key, Fallback fallback) {
         constexpr std::uint64_t align_mask = 255;
         if (count_range(values, key, sample.front() & ~align_mask, sample.back() | align_mask))
             return;
+        // A narrow sampled range in a large input of records: count it, with
+        // outliers aside. Plain 64-bit keys do better in the vector kernel.
+        if constexpr (!std::is_same_v<Record, std::uint64_t>) {
+            const auto minimum = sample.front() & ~align_mask;
+            const std::size_t width =
+                std::min(std::size_t(1) << 16, std::size_t(1) << (simd_common::bit_width(n) - 5));
+            if (n >= 65536 && sample.back() - minimum < width / 2 &&
+                count_range_with_outliers(values, key, minimum, width, fallback))
+                return;
+        }
     }
     unsigned distinct = 1;
     for (unsigned i = 1; i < sample_size; ++i)
@@ -387,6 +575,68 @@ bool vector_sort(span<T> values) {
     if constexpr (sizeof(T) == 8)
         if (simd_level() != simd_isa::avx512) return false;
     return simd_sort(values.data(), values.size());
+}
+
+// Record sort through the vector kernel: each record's key, shifted down to
+// fit, is packed above its index into one uint64_t; sorting those words orders
+// records by key and equal keys by position (stable), and the records are
+// then gathered in that order. When the key range is too wide to fit beside
+// the index, the shifted-out low bits are restored by insertion-sorting runs
+// of equal packed keys; a run that needs too many moves is radix sorted.
+// Returns false, with values untouched, when the 64-bit kernel is missing.
+template<class Record, class Key>
+bool packed_index_sort(span<Record> values, Key& key) {
+    using K = key_image_t<Record, Key>;
+    const auto n = values.size();
+    if (n < 2) return true;
+    if (simd_level() != simd_isa::avx512 || n > (std::size_t(1) << 32)) return false;
+    K lo = key(values[0]), hi = lo;
+    for (std::size_t i = 1; i < n; ++i) {
+        const K k = key(values[i]);
+        lo = std::min(lo, k);
+        hi = std::max(hi, k);
+    }
+    if (lo == hi) return true;
+    const int index_bits = simd_common::bit_width(n - 1);
+    const int range_bits = simd_common::bit_width(static_cast<std::size_t>(hi - lo));
+    const int lost = std::max(0, range_bits + index_bits - 64);
+    auto packed = make_scratch<std::uint64_t>(n);
+    for (std::size_t i = 0; i < n; ++i)
+        packed[i] = (std::uint64_t((key(values[i]) - lo) >> lost) << index_bits) | i;
+    simd_sort(packed.get(), n);
+    const std::uint64_t index_mask = (std::uint64_t(1) << index_bits) - 1;
+    auto scratch = make_scratch<Record>(n);
+    for (std::size_t j = 0; j < n; ++j)
+        scratch[j] = values[packed[j] & index_mask];
+    std::copy_n(scratch.get(), n, values.data());
+    if (!lost) return true;
+    // Repair runs of equal packed keys whose full keys may still differ.
+    for (std::size_t begin = 0; begin < n;) {
+        const auto group = packed[begin] >> index_bits;
+        std::size_t end = begin + 1;
+        while (end < n && (packed[end] >> index_bits) == group)
+            ++end;
+        if (end - begin > 1) {
+            auto run = values.subspan(begin, end - begin);
+            if (!bounded_order_repair(run, key, false, 4 * run.size() + 64)) {
+                if (run.size() < 128) {
+                    // Stable insertion sort; std::stable_sort rejects over-aligned
+                    // records on MSVC.
+                    for (std::size_t i = 1; i < run.size(); ++i) {
+                        Record moving = std::move(run[i]);
+                        const K k = key(moving);
+                        std::size_t j = i;
+                        for (; j > 0 && k < key(run[j - 1]); --j)
+                            run[j] = std::move(run[j - 1]);
+                        run[j] = std::move(moving);
+                    }
+                } else
+                    radix64_sort(run, key);
+            }
+        }
+        begin = end;
+    }
+    return true;
 }
 
 template<class T>

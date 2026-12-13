@@ -76,8 +76,31 @@ inline simd_isa simd_level() {
     static const simd_isa detected = detect_simd_isa();
     return std::min(detected, simd_level_cap);
 }
+
+// Compressing straight to memory (vpcompressd/q with a memory operand) is
+// the faster partition store on Intel cores, but microcoded and very slow on
+// AMD Zen 4, so it is used only on Intel CPUs.
+inline bool detect_memory_compress() {
+    unsigned a = 0, b = 0, c = 0, d = 0;
+#if defined(_MSC_VER) && !defined(__clang__)
+    int r[4];
+    __cpuidex(r, 0, 0);
+    b = unsigned(r[1]), c = unsigned(r[2]), d = unsigned(r[3]);
+#else
+    __cpuid_count(0, 0, a, b, c, d);
+#endif
+    (void)a;
+    // "GenuineIntel" in EBX, EDX, ECX.
+    return b == 0x756e6547u && d == 0x49656e69u && c == 0x6c65746eu;
+}
+
+inline bool simd_memory_compress() {
+    static const bool fast = detect_memory_compress();
+    return fast;
+}
 #else
 inline simd_isa simd_level() { return simd_isa::none; }
+inline bool simd_memory_compress() { return false; }
 #endif
 
 namespace simd_common {
@@ -204,6 +227,22 @@ struct ops<std::uint32_t> {
                                      _mm512_set1_epi32(-1));
     }
     static T image(T x) { return x; }
+    // The first count < W lanes from p; the others hold the maximum key.
+    static V load_partial(const T* p, std::size_t count, T fill) {
+        return _mm512_mask_loadu_epi32(set1(fill), __mmask16((1u << count) - 1), p);
+    }
+    // IEEE 754 bits to their unsigned order image and back (see key_codec).
+    static V float_image(V x) {
+        return _mm512_xor_si512(x, _mm512_or_si512(_mm512_srai_epi32(x, 31), set1(0x80000000u)));
+    }
+    static V float_bits(V u) {
+        return _mm512_xor_si512(
+            u, _mm512_or_si512(_mm512_srai_epi32(_mm512_ternarylogic_epi32(u, u, u, 0x55), 31),
+                               set1(0x80000000u)));
+    }
+    static void store_partial(T* p, V v, std::size_t count) {
+        _mm512_mask_storeu_epi32(p, __mmask16((1u << count) - 1), v);
+    }
     static V min(V a, V b) { return _mm512_min_epu32(a, b); }
     static V max(V a, V b) { return _mm512_max_epu32(a, b); }
     template<int X>
@@ -231,11 +270,17 @@ struct ops<std::uint32_t> {
     }
     static unsigned below(V v, V p) { return _mm512_cmplt_epu32_mask(v, p); }
     static unsigned not_above(V v, V p) { return _mm512_cmple_epu32_mask(v, p); }
+    template<bool MemoryCompress>
     static void store_split(V v, unsigned mask, unsigned low, T* left, T* right_end) {
-        _mm512_storeu_si512(left, _mm512_maskz_compress_epi32(__mmask16(mask), v));
-        const unsigned high = W - low;
-        _mm512_mask_storeu_epi32(right_end - high, __mmask16((1u << high) - 1),
-                                 _mm512_maskz_compress_epi32(__mmask16(~mask), v));
+        if constexpr (MemoryCompress) {
+            _mm512_mask_compressstoreu_epi32(left, __mmask16(mask), v);
+            _mm512_mask_compressstoreu_epi32(right_end - (W - low), __mmask16(~mask), v);
+        } else {
+            _mm512_storeu_si512(left, _mm512_maskz_compress_epi32(__mmask16(mask), v));
+            const unsigned high = W - low;
+            _mm512_mask_storeu_epi32(right_end - high, __mmask16((1u << high) - 1),
+                                     _mm512_maskz_compress_epi32(__mmask16(~mask), v));
+        }
     }
 };
 
@@ -257,6 +302,20 @@ struct ops<std::uint64_t> {
                                      _mm512_set1_epi64(-1));
     }
     static T image(T x) { return x; }
+    static V load_partial(const T* p, std::size_t count, T fill) {
+        return _mm512_mask_loadu_epi64(set1(fill), __mmask8((1u << count) - 1), p);
+    }
+    static V float_image(V x) {
+        return _mm512_xor_si512(x, _mm512_or_si512(_mm512_srai_epi64(x, 63), set1(T(1) << 63)));
+    }
+    static V float_bits(V u) {
+        return _mm512_xor_si512(
+            u, _mm512_or_si512(_mm512_srai_epi64(_mm512_ternarylogic_epi64(u, u, u, 0x55), 63),
+                               set1(T(1) << 63)));
+    }
+    static void store_partial(T* p, V v, std::size_t count) {
+        _mm512_mask_storeu_epi64(p, __mmask8((1u << count) - 1), v);
+    }
     static V min(V a, V b) { return _mm512_min_epu64(a, b); }
     static V max(V a, V b) { return _mm512_max_epu64(a, b); }
     template<int X>
@@ -278,11 +337,17 @@ struct ops<std::uint64_t> {
     }
     static unsigned below(V v, V p) { return _mm512_cmplt_epu64_mask(v, p); }
     static unsigned not_above(V v, V p) { return _mm512_cmple_epu64_mask(v, p); }
+    template<bool MemoryCompress>
     static void store_split(V v, unsigned mask, unsigned low, T* left, T* right_end) {
-        _mm512_storeu_si512(left, _mm512_maskz_compress_epi64(__mmask8(mask), v));
-        const unsigned high = W - low;
-        _mm512_mask_storeu_epi64(right_end - high, __mmask8((1u << high) - 1),
-                                 _mm512_maskz_compress_epi64(__mmask8(~mask), v));
+        if constexpr (MemoryCompress) {
+            _mm512_mask_compressstoreu_epi64(left, __mmask8(mask), v);
+            _mm512_mask_compressstoreu_epi64(right_end - (W - low), __mmask8(~mask), v);
+        } else {
+            _mm512_storeu_si512(left, _mm512_maskz_compress_epi64(__mmask8(mask), v));
+            const unsigned high = W - low;
+            _mm512_mask_storeu_epi64(right_end - high, __mmask8((1u << high) - 1),
+                                     _mm512_maskz_compress_epi64(__mmask8(~mask), v));
+        }
     }
 };
 
@@ -315,6 +380,26 @@ struct ops<std::uint32_t> {
         return _mm256_or_si256(v, _mm256_cmpgt_epi32(test, limit));
     }
     static T image(T x) { return x; }
+    static V lanes_below(std::size_t count) {
+        return _mm256_cmpgt_epi32(_mm256_set1_epi32(int(count)),
+                                  _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+    }
+    static V load_partial(const T* p, std::size_t count, T fill) {
+        const V m = lanes_below(count);
+        return _mm256_or_si256(_mm256_maskload_epi32(reinterpret_cast<const int*>(p), m),
+                               _mm256_andnot_si256(m, set1(fill)));
+    }
+    static V float_image(V x) {
+        return _mm256_xor_si256(x, _mm256_or_si256(_mm256_srai_epi32(x, 31), set1(0x80000000u)));
+    }
+    static V float_bits(V u) {
+        const V not_u = _mm256_xor_si256(u, _mm256_set1_epi32(-1));
+        return _mm256_xor_si256(u,
+                                _mm256_or_si256(_mm256_srai_epi32(not_u, 31), set1(0x80000000u)));
+    }
+    static void store_partial(T* p, V v, std::size_t count) {
+        _mm256_maskstore_epi32(reinterpret_cast<int*>(p), lanes_below(count), v);
+    }
     static V min(V a, V b) { return _mm256_min_epu32(a, b); }
     static V max(V a, V b) { return _mm256_max_epu32(a, b); }
     template<int X>
@@ -341,6 +426,7 @@ struct ops<std::uint32_t> {
                    _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(flip(v), flip(p))))) &
                0xFF;
     }
+    template<bool>
     static void store_split(V v, unsigned mask, unsigned, T* left, T* right_end) {
         static constexpr auto table = simd_common::compress_table<W, false>();
         const auto packed = _mm256_set1_epi32(int(table[mask]));
@@ -370,6 +456,28 @@ struct ops<std::uint64_t> {
         return _mm256_or_si256(v, _mm256_cmpgt_epi64(test, limit));
     }
     static T image(T x) { return x; }
+    static V lanes_below(std::size_t count) {
+        return _mm256_cmpgt_epi64(_mm256_set1_epi64x(static_cast<long long>(count)),
+                                  _mm256_setr_epi64x(0, 1, 2, 3));
+    }
+    static V load_partial(const T* p, std::size_t count, T fill) {
+        const V m = lanes_below(count);
+        return _mm256_or_si256(_mm256_maskload_epi64(reinterpret_cast<const long long*>(p), m),
+                               _mm256_andnot_si256(m, set1(fill)));
+    }
+    static V float_image(V x) {
+        const V sign = _mm256_cmpgt_epi64(_mm256_setzero_si256(), x);
+        return _mm256_xor_si256(x, _mm256_or_si256(sign, set1(T(1) << 63)));
+    }
+    static V float_bits(V u) {
+        const V positive = _mm256_cmpgt_epi64(_mm256_setzero_si256(), u);
+        return _mm256_xor_si256(
+            u,
+            _mm256_or_si256(_mm256_xor_si256(positive, _mm256_set1_epi64x(-1)), set1(T(1) << 63)));
+    }
+    static void store_partial(T* p, V v, std::size_t count) {
+        _mm256_maskstore_epi64(reinterpret_cast<long long*>(p), lanes_below(count), v);
+    }
     static V flip(V v) {
         return _mm256_xor_si256(v,
                                 _mm256_set1_epi64x(static_cast<long long>(0x8000000000000000ull)));
@@ -405,6 +513,7 @@ struct ops<std::uint64_t> {
     static unsigned not_above(V v, V p) {
         return ~unsigned(_mm256_movemask_pd(_mm256_castsi256_pd(greater(v, p)))) & 0xF;
     }
+    template<bool>
     static void store_split(V v, unsigned mask, unsigned, T* left, T* right_end) {
         static constexpr auto table = simd_common::compress_table<W, true>();
         const auto packed = _mm256_set1_epi32(int(table[mask]));
@@ -478,6 +587,31 @@ bool simd_select(T* data, std::size_t& first, std::size_t& n, std::size_t& k) {
     (void)first;
     (void)n;
     (void)k;
+    return false;
+#endif
+}
+
+// Sorts the IEEE 754 bit patterns of floats (as uint32_t) or doubles (as
+// uint64_t) in their total order, converting to order images inside the
+// kernel. Returns false, leaving values untouched, when no kernel is
+// available. NaNs sort by their image: negative ones first, positive last.
+template<class T>
+bool simd_sort_float(T* data, std::size_t n) {
+    static_assert(std::is_same_v<T, std::uint32_t> || std::is_same_v<T, std::uint64_t>);
+#if defined(RADIXKIT_SIMD_X86)
+    switch (simd_level()) {
+    case simd_isa::avx512:
+        simd_avx512::quicksort_float(data, n);
+        return true;
+    case simd_isa::avx2:
+        simd_avx2::quicksort_float(data, n);
+        return true;
+    default:
+        return false;
+    }
+#else
+    (void)data;
+    (void)n;
     return false;
 #endif
 }

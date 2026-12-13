@@ -72,23 +72,25 @@ vqsort and miniselect.
 
 | Task | `std::` | Fastest alternative | **RadixKit** | RadixKit vs. fastest |
 |---|---:|---|---:|---|
-| Sort 32-bit keys | 67.2 | 4.16 (vqsort) | 5.42 | 1.3x slower |
-| Sort 64-bit keys | 68.8 | 9.56 (vqsort) | 11.6 | 1.2x slower |
-| Sort `double` | 75.8 | 9.13 (x86-simd-sort) | 14.7 | 1.6x slower |
-| Sort records, 32-bit key | 71.5 | 53.2 (spreadsort) | 24.6 | **2.2x faster** |
-| Sort records, 64-bit key | 73.2 | 70.2 (spreadsort) | 24.9 | **2.8x faster** |
-| Stable sort records, 64-bit key | 106.8 | 97.5 (spinsort) | 43.2 | **2.3x faster** |
+| Sort 32-bit keys | 85.6 | 4.40 (vqsort) | 5.29 | 1.2x slower |
+| Sort 64-bit keys | 87.0 | 9.29 (x86-simd-sort) | 11.4 | 1.2x slower |
+| Sort `double` | 97.7 | 8.01 (x86-simd-sort) | 10.2 | 1.3x slower |
+| Sort records, 32-bit key | 94.2 | 69.2 (spreadsort) | 28.0 | **2.5x faster** |
+| Sort records, 64-bit key | 94.1 | 91.8 (pdqsort) | 31.3 | **2.9x faster** |
+| Stable sort records, 64-bit key | 136.3 | 122.6 (spinsort) | 47.2 | **2.6x faster** |
 | Median (`nth_element`), 32-bit keys | 7.19 | 0.34 (vqsort) | 0.47 | 1.4x slower |
 | Median (`nth_element`), records | 13.3 | 6.14 (pdqselect) | 3.88 | **1.6x faster** |
 | Smallest 100, sorted, 32-bit keys | 0.42 | 0.31 (x86-simd-sort) | 0.18 | **1.7x faster** |
 
-RadixKit is fastest at sorting records of 100K elements and more, with or
-without stability, and on already sorted input, and at selecting from large
+RadixKit is fastest at sorting records, with or without stability (from
+1,000 random records up, and on every distribution but already sorted input
+from 100K), on nearly sorted input of every type, and at selecting from large
 record arrays. On plain integer and float keys it uses an in-place vectorized
 quicksort and quickselect (AVX2 or AVX-512, chosen at run time) that is within
-1.2–1.6x of the dedicated SIMD sorts for sorting and within 1.2–1.4x for
-`nth_element`; those libraries handle plain keys only. Every size,
-distribution and library is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+1.05–1.3x of the dedicated SIMD sorts on random integers and `float` (1.3–1.5x
+on `double`) and within 1.2–1.4x for `nth_element`; those libraries handle
+plain keys only. Every size, distribution and library is in
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Install
 
