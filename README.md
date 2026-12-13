@@ -20,9 +20,10 @@ radixkit::top_k(scores, 100);              // the 100 largest scores, in the fir
 
 ## Why RadixKit
 
-- **Fast.** Radix kernels instead of comparisons, with shortcuts for sorted
-  and duplicate-heavy data. 1.7–3x faster than pdqsort and ska_sort on 32-bit
-  keys, floats and records (see [Performance](#performance)).
+- **Fast.** Radix kernels for records and SIMD quicksort for plain keys, with
+  shortcuts for sorted and duplicate-heavy data. 5–14x faster than `std::sort`
+  on plain keys and 2–3x faster than Boost.Sort on records
+  (see [Performance](#performance)).
 - **Familiar API.** Same names and semantics as the standard algorithms. Works on
   `std::vector`, `std::array`, C arrays and `std::span`.
 - **Sorts and selects.** Full sort, stable sort, `nth_element`, `partial_sort`
@@ -63,26 +64,31 @@ Each has a `_by_key` form for custom records. See the [API reference](docs/API.m
 
 ## Performance
 
-Sorting 1 million uniformly random elements, single-threaded, on x86-64
-(Intel Sapphire Rapids, GCC 13, `-O3 -march=native`). Nanoseconds per element,
-lower is better.
+Single-threaded, 10 million uniform random elements, on x86-64 (Intel Sapphire
+Rapids, GCC 13, `-O3 -march=native`). Nanoseconds per element, lower is better.
+"Fastest alternative" is the fastest of `std::`, Boost.Sort (pdqsort,
+spreadsort, flat_stable_sort, spinsort), Intel x86-simd-sort, Google Highway
+vqsort and miniselect.
 
-| Data | `std::sort` | pdqsort | ska_sort | vqsort¹ | **RadixKit** |
-|---|---:|---:|---:|---:|---:|
-| 32-bit keys | 55.3 | 24.7 | 19.3 | **3.5** | 4.5 |
-| 64-bit keys | 56.5 | 21.7 | 15.5 | **5.6** | 7.2 |
-| `float` keys | 98.2 | 65.6 | 18.1 | **3.9** | 5.0 |
-| 32-bit key + 64-bit payload | 57.1 | 56.9 | 18.1 | – | **10.5** |
-| 64-bit key + 64-bit payload | 56.4 | 57.5 | 17.8 | – | **15.0** |
+| Task | `std::` | Fastest alternative | **RadixKit** | RadixKit vs. fastest |
+|---|---:|---|---:|---|
+| Sort 32-bit keys | 67.2 | vqsort 4.16 | 5.42 | 1.3x slower |
+| Sort 64-bit keys | 68.8 | vqsort 9.56 | 11.6 | 1.2x slower |
+| Sort `double` | 75.8 | x86-simd-sort 9.13 | 14.7 | 1.6x slower |
+| Sort records, 32-bit key | 71.5 | spreadsort 53.2 | 24.6 | **2.2x faster** |
+| Sort records, 64-bit key | 73.2 | spreadsort 70.2 | 24.9 | **2.8x faster** |
+| Stable sort records, 64-bit key | 106.8 | spinsort 97.5 | 43.2 | **2.3x faster** |
+| Median (`nth_element`), 32-bit keys | 5.80 | vqsort 0.50 | 3.63 | 7.3x slower |
+| Median (`nth_element`), records | 11.1 | pdqselect 4.82 | 8.50 | 1.8x slower |
+| Smallest 100, sorted, 32-bit keys | 0.80 | x86-simd-sort 0.44 | 0.67 | 1.5x slower |
 
-¹ Google Highway's SIMD quicksort; it sorts plain keys only.
-
-On x86-64 with AVX2 or AVX-512, plain keys use an in-place vectorized quicksort
-chosen at run time (no compiler flags needed), within about 1.25–1.6x of vqsort.
-Records, and plain keys on other CPUs, use radix sorting with O(n) temporary
-memory. Already sorted or reversed input takes under 2 ns per element, far less
-than the SIMD sorts. Results, Apple M1 numbers and how to reproduce them are in
-[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+RadixKit is fastest at sorting records of 100K elements and more, with or
+without stability, and on already sorted input. On plain integer and float keys
+it uses an in-place vectorized quicksort (AVX2 or AVX-512, chosen at run time)
+that is within 1.2–1.6x of the dedicated SIMD sorts, which handle plain keys
+only. Selection
+on plain keys is where it trails most. Every size, distribution and library is
+in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Install
 
