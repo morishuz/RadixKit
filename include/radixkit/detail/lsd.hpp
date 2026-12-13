@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 RadixKit contributors
 #pragma once
+#include "compat.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <span>
 #include <type_traits>
 #include <utility>
 #if defined(__SSE2__) || defined(_M_X64)
@@ -28,7 +28,7 @@ struct identity_key {
 };
 
 template<class Record, class Key>
-using key_image_t = std::remove_cvref_t<std::invoke_result_t<Key&, const Record&>>;
+using key_image_t = remove_cvref_t<std::invoke_result_t<Key&, const Record&>>;
 
 // Digit geometry for sorting the low KeyBits bits with Bits-wide digits. The
 // last digit holds the remaining bits; tables for all passes are contiguous.
@@ -44,13 +44,15 @@ struct digit_layout {
     }
 };
 
-// Calls f.template operator()<P>() for every pass P, with P a constant so
+// Calls f(std::integral_constant<unsigned, P>) for every pass P, so
 // that every shift and mask below is a compile-time constant.
+template<class F, unsigned... P>
+void for_each_pass_impl(F& f, std::integer_sequence<unsigned, P...>) {
+    (f(std::integral_constant<unsigned, P>{}), ...);
+}
 template<unsigned Passes, class F>
 void for_each_pass(F&& f) {
-    [&]<unsigned... P>(std::integer_sequence<unsigned, P...>) {
-        (f.template operator()<P>(), ...);
-    }(std::make_integer_sequence<unsigned, Passes>{});
+    for_each_pass_impl(f, std::make_integer_sequence<unsigned, Passes>{});
 }
 
 // Counts every digit of every key in one traversal into the zeroed table
@@ -61,7 +63,8 @@ template<class Layout, unsigned Lanes, class Record, class Key, class Counter>
 std::array<bool, Layout::passes> count_digits(const Record* values, std::size_t n, Key& key,
                                               Counter* counts) {
     const auto count = [&](Counter* table, auto image) {
-        for_each_pass<Layout::passes>([&]<unsigned P>() {
+        for_each_pass<Layout::passes>([&](auto pass) {
+            constexpr unsigned P = decltype(pass)::value;
             ++table[P * Layout::full_bins + ((image >> (P * Layout::bits)) & Layout::mask(P))];
         });
     };
@@ -73,7 +76,8 @@ std::array<bool, Layout::passes> count_digits(const Record* values, std::size_t 
         count(counts, key(values[i]));
     std::array<bool, Layout::passes> active{};
     const auto first = key(values[0]);
-    for_each_pass<Layout::passes>([&]<unsigned P>() {
+    for_each_pass<Layout::passes>([&](auto pass) {
+        constexpr unsigned P = decltype(pass)::value;
         const auto bucket =
             P * Layout::full_bins + ((first >> (P * Layout::bits)) & Layout::mask(P));
         std::size_t matching = 0;
@@ -121,7 +125,7 @@ bool streaming_scatter_digit(const Record* source, Record* destination, std::siz
         struct alignas(line_bytes) line {
             Record records[per_line];
         };
-        const auto staging = std::make_unique_for_overwrite<line[]>(Mask + 1);
+        const auto staging = make_scratch<line>(Mask + 1);
         for (std::size_t i = 0; i < n; ++i) {
             const Record record = source[i];
             const auto bucket = (key(record) >> Shift) & Mask;
@@ -220,7 +224,8 @@ void scatter_digit(const Record* source, Record* destination, std::size_t n, Key
 template<class Layout, bool BatchRuns, class Record, class Key, class Counter>
 Record* scatter_passes(Record* source, Record* destination, std::size_t n, Key& key,
                        Counter* counts, const std::array<bool, Layout::passes>& active) {
-    for_each_pass<Layout::passes>([&]<unsigned P>() {
+    for_each_pass<Layout::passes>([&](auto pass) {
+        constexpr unsigned P = decltype(pass)::value;
         if (!active[P]) return;
         constexpr unsigned mask = Layout::mask(P);
         auto* offsets = counts + P * Layout::full_bins;
@@ -243,7 +248,7 @@ Record* scatter_passes(Record* source, Record* destination, std::size_t n, Key& 
 
 // The LSD core: n >= 1 records, O(n) scratch. Counter must hold n.
 template<unsigned Bits, unsigned Lanes, bool BatchRuns, class Counter, class Record, class Key>
-void lsd_sort(std::span<Record> values, Key key) {
+void lsd_sort(span<Record> values, Key key) {
     using K = key_image_t<Record, Key>;
     static_assert(std::is_same_v<K, std::uint32_t> || std::is_same_v<K, std::uint64_t>,
                   "key must return uint32_t or uint64_t");
@@ -255,14 +260,14 @@ void lsd_sort(std::span<Record> values, Key key) {
     if (n < 2) return;
     const auto active = count_digits<Layout, Lanes>(values.data(), n, key, counts.data());
     if (std::find(active.begin(), active.end(), true) == active.end()) return;
-    auto scratch = std::make_unique_for_overwrite<Record[]>(n);
+    auto scratch = make_scratch<Record>(n);
     auto* result = scatter_passes<Layout, BatchRuns>(values.data(), scratch.get(), n, key,
                                                      counts.data(), active);
     if (result != values.data()) std::copy_n(result, n, values.data());
 }
 
 template<class Record, class Key>
-bool sort_small(std::span<Record> values, Key& key) {
+bool sort_small(span<Record> values, Key& key) {
     if (values.size() >= 128) return false;
     std::sort(values.begin(), values.end(),
               [&](const Record& a, const Record& b) { return key(a) < key(b); });
@@ -271,14 +276,14 @@ bool sort_small(std::span<Record> values, Key& key) {
 
 // Plain LSD with size_t counters, for inputs too large for 32-bit counters.
 template<class Record, class Key>
-void lsd_sort_huge(std::span<Record> values, Key key) {
+void lsd_sort_huge(span<Record> values, Key key) {
     lsd_sort<11, 1, false, std::size_t>(values, key);
 }
 
 // Stable sort of records by a 32- or 64-bit key image: 11-bit digits, two
 // histogram lanes. BatchRuns adds run batching to passes with a majority bucket.
 template<bool BatchRuns = false, class Record, class Key>
-void radix64_sort(std::span<Record> values, Key key) {
+void radix64_sort(span<Record> values, Key key) {
     if (sort_small(values, key)) return;
     if (values.size() > std::numeric_limits<std::uint32_t>::max())
         lsd_sort_huge(values, key);
@@ -288,7 +293,7 @@ void radix64_sort(std::span<Record> values, Key key) {
 
 // Key-only uint32 sort: four histogram lanes; run batching only on inputs
 // large enough to amortize the majority check.
-inline void scatter_radix_sort(std::span<std::uint32_t> values) {
+inline void scatter_radix_sort(span<std::uint32_t> values) {
     identity_key key;
     if (sort_small(values, key)) return;
     const auto n = values.size();
@@ -305,7 +310,7 @@ inline void scatter_radix_sort(std::span<std::uint32_t> values) {
 // histogram lane, reused per bucket. The partition fixes each bucket's final
 // range, so local passes alternate between matching ranges of the two buffers.
 template<class Record, class Key>
-void partitioned_radix64_sort(std::span<Record> values, Key key) {
+void partitioned_radix64_sort(span<Record> values, Key key) {
     static_assert(std::is_same_v<key_image_t<Record, Key>, std::uint64_t>);
     constexpr unsigned top_bits = 10, top_shift = 64 - top_bits;
     const auto n = values.size();
@@ -329,7 +334,7 @@ void partitioned_radix64_sort(std::span<Record> values, Key key) {
         boundaries[b + 1] = boundaries[b] + top_counts[b];
         top_counts[b] = boundaries[b];
     }
-    auto scratch = std::make_unique_for_overwrite<Record[]>(n);
+    auto scratch = make_scratch<Record>(n);
     // No streaming: each bucket is re-read from cache right after this pass.
     scatter_digit<false, 0, Top::bins - 1, false>(values.data(), scratch.get(), n, top_key,
                                                   top_counts.data());
@@ -343,7 +348,7 @@ void partitioned_radix64_sort(std::span<Record> values, Key key) {
         auto* destination = values.data() + start;
         if (size < 128) {
             std::copy_n(source, size, destination);
-            sort_small(std::span<Record>(destination, size), key);
+            sort_small(span<Record>(destination, size), key);
             continue;
         }
         counts.fill(0);

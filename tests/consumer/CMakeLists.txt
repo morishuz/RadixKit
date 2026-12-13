@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 project(radixkit_consumer LANGUAGES CXX)
+# Consumers only need C++17.
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 if(RADIXKIT_SOURCE_DIR)
   add_subdirectory("${RADIXKIT_SOURCE_DIR}" radixkit-build)
   if(TARGET radixkit_tests OR TARGET radixkit_example OR TARGET radixkit_sort_bench OR TARGET radixkit_selection_bench)

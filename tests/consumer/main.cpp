@@ -1,6 +1,5 @@
 #include <cstddef>
 #include <cstdint>
-#include <span>
 #include <radixkit/radixkit.hpp>
 #include <array>
 #include <algorithm>
@@ -39,16 +38,16 @@ int main() {
     std::array<radixkit::key_value32, 3> pairs{{{9, 100}, {2, 200}, {7, 300}}};
     radixkit::partial_sort(pairs, 2);
     if (pairs[0].key != 2 || pairs[0].value != 200 || pairs[1].key != 7) return 1;
-    radixkit::nth_element_by_key(std::span(pairs), 1, [](const auto& r) { return r.key; });
+    radixkit::nth_element_by_key(pairs, 1, [](const auto& r) { return r.key; });
     if (pairs[1].key != 7 || pairs[1].value != 300) return 1;
-    radixkit::top_k_by_key(std::span(pairs), 1, [](const auto& r) { return r.key; });
+    radixkit::top_k_by_key(pairs, 1, [](const auto& r) { return r.key; });
     if (pairs[0].key != 9 || pairs[0].value != 100) return 1;
     struct row32 {
         std::uint32_t key;
         std::uint64_t payload;
     };
     std::array<row32, 3> narrow{{{9, 100}, {2, 200}, {7, 300}}};
-    radixkit::sort_by_key(std::span(narrow), [](const row32& r) -> std::uint64_t { return r.key; });
+    radixkit::sort_by_key(narrow, [](const row32& r) -> std::uint64_t { return r.key; });
     return narrow[0].key != 2 || narrow[0].payload != 200 || narrow[1].key != 7 ||
            narrow[1].payload != 300 || narrow[2].key != 9 || narrow[2].payload != 100;
 }

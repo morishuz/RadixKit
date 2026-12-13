@@ -4,12 +4,10 @@
 #include "lsd.hpp"
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -27,10 +25,10 @@ namespace radixkit::detail {
 // exhausted budget never leaves a displaced record or a hole in the array.
 // An already ordered input needs no writes, even with a zero budget.
 template<class Record, class Key>
-bool bounded_order_repair(std::span<Record> values, Key key, bool descending = false,
+bool bounded_order_repair(span<Record> values, Key key, bool descending = false,
                           std::size_t move_budget = 64) {
     static_assert(std::is_trivially_copyable_v<Record>);
-    using KeyValue = std::remove_cvref_t<std::invoke_result_t<Key, const Record&>>;
+    using KeyValue = remove_cvref_t<std::invoke_result_t<Key, const Record&>>;
     const auto before = [descending](const KeyValue& a, const KeyValue& b) {
         return descending ? a > b : a < b;
     };
@@ -70,7 +68,7 @@ bool bounded_order_repair(std::span<Record> values, Key key, bool descending = f
 // Thirty-two evenly spaced keys, including the first and last; n >= 32. The
 // caller bounds n, so the products cannot overflow size_t.
 template<class Record, class Key>
-std::array<key_image_t<Record, Key>, 32> sample_keys(std::span<const Record> values, Key& key) {
+std::array<key_image_t<Record, Key>, 32> sample_keys(span<const Record> values, Key& key) {
     std::array<key_image_t<Record, Key>, 32> sample;
     const auto n = values.size();
     const auto step = (n - 1) / 31, remainder = (n - 1) % 31;
@@ -82,7 +80,7 @@ std::array<key_image_t<Record, Key>, 32> sample_keys(std::span<const Record> val
 // Exact check that every key equals pivot, read in 256-record chunks so that
 // a mismatch stops the scan early while each chunk still vectorizes.
 template<class Record, class Key, class K>
-bool all_equal(std::span<const Record> values, Key& key, K pivot) {
+bool all_equal(span<const Record> values, Key& key, K pivot) {
     for (std::size_t begin = 0; begin < values.size(); begin += 256) {
         const auto end = std::min(values.size(), begin + 256);
         K differences = 0;
@@ -96,7 +94,7 @@ bool all_equal(std::span<const Record> values, Key& key, K pivot) {
 // Three-way partition around a dominant key, then sorts the < and > parts.
 // Extreme pivots need only one partition pass.
 template<class Record, class Key, class K, class Sort>
-void sort_around(std::span<Record> values, Key& key, K pivot, Sort sort_part) {
+void sort_around(span<Record> values, Key& key, K pivot, Sort sort_part) {
     auto equal = values.begin();
     if (pivot != 0)
         equal = std::partition(values.begin(), values.end(),
@@ -115,7 +113,7 @@ void sort_around(std::span<Record> values, Key& key, K pivot, Sort sort_part) {
 // changed. A late outlier therefore safely abandons this path. Unsigned delta
 // catches values below minimum, including when minimum is close to UINT64_MAX.
 template<class Record, class Key>
-bool count_range(std::span<Record> values, Key& key, std::uint64_t minimum, std::uint64_t maximum) {
+bool count_range(span<Record> values, Key& key, std::uint64_t minimum, std::uint64_t maximum) {
     const auto delta = maximum - minimum;
     if (delta >= 65536 || delta + 1 > values.size() / 4) return false;
     const auto range = static_cast<std::size_t>(delta + 1);
@@ -147,7 +145,7 @@ bool count_range(std::span<Record> values, Key& key, std::uint64_t minimum, std:
             counts[range + bucket] + counts[2 * range + bucket] + counts[3 * range + bucket];
 
     if constexpr (std::is_same_v<Record, std::uint64_t> &&
-                  std::is_same_v<std::remove_cvref_t<Key>, identity_key>) {
+                  std::is_same_v<remove_cvref_t<Key>, identity_key>) {
         // Reconstructing keys is valid only for the explicit identity-key API.
         // A uint64_t with some other extractor can itself contain payload bits.
         std::size_t output = 0;
@@ -162,7 +160,7 @@ bool count_range(std::span<Record> values, Key& key, std::uint64_t minimum, std:
             counts[bucket] = offset;
             offset += frequency;
         }
-        auto scratch = std::make_unique_for_overwrite<Record[]>(values.size());
+        auto scratch = make_scratch<Record>(values.size());
         i = 0;
         for (; values.size() - i >= 4; i += 4) {
             const auto a = values[i], b = values[i + 1];
@@ -190,11 +188,11 @@ bool count_range(std::span<Record> values, Key& key, std::uint64_t minimum, std:
 // keys, return false with the input unchanged so the caller can use its kernel.
 // Unlike range counting, dictionary keys may span the entire uint64_t domain.
 template<class Record, class Key>
-bool try_dictionary(std::span<Record> values, Key key) {
+bool try_dictionary(span<Record> values, Key key) {
     static_assert(std::is_trivially_copyable_v<Record> &&
                   std::is_trivially_default_constructible_v<Record>);
-    static_assert(std::is_same_v<std::remove_cvref_t<std::invoke_result_t<Key, const Record&>>,
-                                 std::uint64_t>);
+    static_assert(
+        std::is_same_v<remove_cvref_t<std::invoke_result_t<Key, const Record&>>, std::uint64_t>);
     const auto n = values.size();
     if (n < 2) return true;
     if (n > std::numeric_limits<std::uint32_t>::max()) return false;
@@ -254,7 +252,7 @@ bool try_dictionary(std::span<Record> values, Key key) {
                         counts[3 * table_size + slot];
     }
     if constexpr (std::is_same_v<Record, std::uint64_t> &&
-                  std::is_same_v<std::remove_cvref_t<Key>, identity_key>) {
+                  std::is_same_v<remove_cvref_t<Key>, identity_key>) {
         std::size_t output = 0;
         for (unsigned entry = 0; entry < distinct; ++entry) {
             const auto slot = ordered_slots[entry];
@@ -277,7 +275,7 @@ bool try_dictionary(std::span<Record> values, Key key) {
                 slot = (slot + 1) & (table_size - 1);
             return slot;
         };
-        auto scratch = std::make_unique_for_overwrite<Record[]>(n);
+        auto scratch = make_scratch<Record>(n);
         i = 0;
         for (; n - i >= 4; i += 4) {
             const auto a = values[i], b = values[i + 1];
@@ -301,11 +299,11 @@ bool try_dictionary(std::span<Record> values, Key key) {
 }
 
 template<class Record, class Key, class Fallback>
-void adaptive_frontend(std::span<Record> values, Key key, Fallback fallback) {
+void adaptive_frontend(span<Record> values, Key key, Fallback fallback) {
     static_assert(std::is_trivially_copyable_v<Record> &&
                   std::is_trivially_default_constructible_v<Record>);
-    static_assert(std::is_same_v<std::remove_cvref_t<std::invoke_result_t<Key, const Record&>>,
-                                 std::uint64_t>);
+    static_assert(
+        std::is_same_v<remove_cvref_t<std::invoke_result_t<Key, const Record&>>, std::uint64_t>);
     const auto n = values.size();
     if (n < 2) return;
     if (n < 4096 || n > std::numeric_limits<std::uint32_t>::max()) {
@@ -345,7 +343,7 @@ void adaptive_frontend(std::span<Record> values, Key key, Fallback fallback) {
 }
 
 template<class Record, class Key>
-void sort_kernel(std::span<Record> values, Key key) {
+void sort_kernel(span<Record> values, Key key) {
     const auto n = values.size();
     if (n < 32768 || n > std::numeric_limits<std::uint32_t>::max()) {
         radix64_sort(values, key);
@@ -375,14 +373,14 @@ void sort_kernel(std::span<Record> values, Key key) {
     radix64_sort(values, key);
 }
 template<class Record, class Key>
-void adaptive_sort(std::span<Record> values, Key key) {
-    adaptive_frontend(values, key, [key](std::span<Record> part) { sort_kernel(part, key); });
+void adaptive_sort(span<Record> values, Key key) {
+    adaptive_frontend(values, key, [key](span<Record> part) { sort_kernel(part, key); });
 }
 
 // Preserve the published defaults as the fallback, including uint64 dictionary
 // handling. These never call the optional policy recursively.
 template<class T>
-void key_fallback_sort(std::span<T> values) {
+void key_fallback_sort(span<T> values) {
     if constexpr (sizeof(T) == 4)
         scatter_radix_sort(values);
     else
@@ -391,7 +389,7 @@ void key_fallback_sort(std::span<T> values) {
 
 // Exact, read-only validation. A rejection must precede counter allocation.
 template<class T>
-bool valid_domain(std::span<T> values, T first, T mask) {
+bool valid_domain(span<T> values, T first, T mask) {
     for (std::size_t begin = 0; begin < values.size();) {
         const auto end = begin + std::min(std::size_t(256), values.size() - begin);
         T invalid = 0;
@@ -405,8 +403,8 @@ bool valid_domain(std::span<T> values, T first, T mask) {
 // Small inputs fuse validation/counting. Large inputs are validated first;
 // only the verified path may omit checks during counting.
 template<bool Validate, class Counter, class T, class Pack>
-bool count_and_reconstruct(std::span<T> values, T first, T mask, Counter* counts,
-                           std::size_t domain, Pack pack) {
+bool count_and_reconstruct(span<T> values, T first, T mask, Counter* counts, std::size_t domain,
+                           Pack pack) {
     for (std::size_t begin = 0; begin < values.size();) {
         const auto end = begin + std::min(std::size_t(256), values.size() - begin);
         T invalid = 0;
@@ -442,12 +440,12 @@ bool count_and_reconstruct(std::span<T> values, T first, T mask, Counter* counts
 }
 
 template<bool Validate, class T>
-bool mask_histogram(std::span<T> values, T first, T mask) {
-    const unsigned bits = std::popcount(mask);
+bool mask_histogram(span<T> values, T first, T mask) {
+    const unsigned bits = detail::popcount(mask);
     if (!bits || bits > 16) return false;
     const auto domain = std::size_t(1) << bits;
 
-    const auto shift = std::countr_zero(mask);
+    const auto shift = detail::countr_zero(mask);
     const bool contiguous = (mask >> shift) == T(domain - 1);
     // Small domains need no heap allocation. Use the same counters for all
     // sizes: each lane <=N, and N is bounded by UINT32_MAX at the entry point.
@@ -464,7 +462,7 @@ bool mask_histogram(std::span<T> values, T first, T mask) {
         std::array<unsigned, 8> positions{};
         unsigned j = 0;
         for (T m = mask; m; m &= m - 1)
-            positions[j++] = std::countr_zero(m);
+            positions[j++] = detail::countr_zero(m);
         return count_and_reconstruct<Validate>(values, first, mask, counts, domain, [&](T x) {
             unsigned packed = 0;
             for (unsigned k = 0; k < bits; ++k)
@@ -480,7 +478,7 @@ bool mask_histogram(std::span<T> values, T first, T mask) {
         for (unsigned bit = 0; bit < 8; ++bit)
             if ((mask >> (8 * byte + bit)) & 1) weights[bit] = std::uint16_t(1u << dense_bit++);
         for (unsigned x = 1; x < 256; ++x)
-            lookup[byte][x] = lookup[byte][x & (x - 1)] | weights[std::countr_zero(x)];
+            lookup[byte][x] = lookup[byte][x & (x - 1)] | weights[detail::countr_zero(x)];
     }
     return count_and_reconstruct<Validate>(values, first, mask, counts, domain, [&](T x) {
         std::uint16_t packed = 0;
@@ -493,8 +491,8 @@ bool mask_histogram(std::span<T> values, T first, T mask) {
 // Large domains need enough input to amortize zeroing and reconstruction.
 // This is a performance heuristic, not a promise about all CPUs/distributions.
 template<class T>
-bool try_histogram(std::span<T> values, T first, T mask) {
-    const unsigned bits = std::popcount(mask);
+bool try_histogram(span<T> values, T first, T mask) {
+    const unsigned bits = detail::popcount(mask);
     if (!bits || bits > 16 || values.size() > std::numeric_limits<std::uint32_t>::max())
         return false;
     const auto domain = std::size_t(1) << bits;
@@ -508,7 +506,7 @@ bool try_histogram(std::span<T> values, T first, T mask) {
 }
 
 template<bool Descending, class T>
-bool check_and_repair(std::span<T> values) {
+bool check_and_repair(span<T> values) {
     const auto before = [](T a, T b) {
         if constexpr (Descending)
             return a > b;
@@ -528,7 +526,7 @@ bool check_and_repair(std::span<T> values) {
 }
 
 template<class T>
-void adaptive_key_sort(std::span<T> values) {
+void adaptive_key_sort(span<T> values) {
     static_assert(std::is_same_v<T, std::uint32_t> || std::is_same_v<T, std::uint64_t>);
     const auto n = values.size();
     if (n < 512) {
@@ -598,7 +596,7 @@ void adaptive_key_sort(std::span<T> values) {
         }
     }
     if (dominated) {
-        sort_around(values, key, majority, [](std::span<T> part) { key_fallback_sort(part); });
+        sort_around(values, key, majority, [](span<T> part) { key_fallback_sort(part); });
         return;
     }
     if (try_histogram(values, first, mask)) return;

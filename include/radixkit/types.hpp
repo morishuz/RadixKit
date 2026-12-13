@@ -24,11 +24,21 @@ enum class sort_policy {
 struct key_value32 {
     std::uint32_t key;
     std::uint64_t value;
-    bool operator==(const key_value32&) const = default;
+    friend constexpr bool operator==(const key_value32& a, const key_value32& b) noexcept {
+        return a.key == b.key && a.value == b.value;
+    }
+    friend constexpr bool operator!=(const key_value32& a, const key_value32& b) noexcept {
+        return !(a == b);
+    }
 };
 struct key_value64 {
     std::uint64_t key;
     std::uint64_t value;
-    bool operator==(const key_value64&) const = default;
+    friend constexpr bool operator==(const key_value64& a, const key_value64& b) noexcept {
+        return a.key == b.key && a.value == b.value;
+    }
+    friend constexpr bool operator!=(const key_value64& a, const key_value64& b) noexcept {
+        return !(a == b);
+    }
 };
 } // namespace radixkit
