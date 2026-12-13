@@ -5,10 +5,8 @@
 #include <cassert>
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <span>
 #include <type_traits>
 
 namespace radixkit::detail {
@@ -47,7 +45,7 @@ inline constexpr std::size_t heap_selection_ratio = 1024;
 // Keep the nth-only frontend separate so prefix selection and the radix kernel
 // retain their existing control flow. The caller falls back on a false result.
 template<class Record, class Key>
-bool select_near_end(std::span<Record> values, std::size_t rank, Key& key) {
+bool select_near_end(span<Record> values, std::size_t rank, Key& key) {
     const auto count = std::min(rank, values.size() - 1 - rank) + 1;
     if (count <= 1 || count > values.size() / heap_selection_ratio) return false;
     auto less = [&](const Record& a, const Record& b) { return key(a) < key(b); };
@@ -61,7 +59,7 @@ bool select_near_end(std::span<Record> values, std::size_t rank, Key& key) {
 // with two unconditional stores per record instead of a mispredicted branch.
 // Returns the number of records that satisfy pred.
 template<class Record, class Pred>
-std::size_t partition_branchless(std::span<Record> values, Pred pred) {
+std::size_t partition_branchless(span<Record> values, Pred pred) {
     std::size_t boundary = 0;
     for (std::size_t i = 0; i < values.size(); ++i) {
         const Record held = values[i];
@@ -77,7 +75,7 @@ std::size_t partition_branchless(std::span<Record> values, Pred pred) {
 // splits keep std::partition, whose branch then predicts well; balanced
 // splits use the branchless form.
 template<class Record, class Pred>
-void partition_counted(std::span<Record> values, std::size_t selected, Pred pred) {
+void partition_counted(span<Record> values, std::size_t selected, Pred pred) {
     const auto n = values.size();
     if (selected == 0 || selected == n) return;
     if (selected < n / 16 || selected > n - n / 16)
@@ -87,10 +85,10 @@ void partition_counted(std::span<Record> values, std::size_t selected, Pred pred
 }
 
 template<selection_mode Mode, class Record, class Key>
-void radix_select(std::span<Record> values, std::size_t rank, Key key) {
+void radix_select(span<Record> values, std::size_t rank, Key key) {
     constexpr bool largest = Mode == selection_mode::largest_prefix;
     constexpr bool prefix_only = Mode != selection_mode::nth;
-    using K = std::remove_cvref_t<std::invoke_result_t<Key, const Record&>>;
+    using K = remove_cvref_t<std::invoke_result_t<Key, const Record&>>;
     static_assert(std::is_same_v<K, std::uint32_t> || std::is_same_v<K, std::uint64_t>);
     static_assert(std::is_trivially_copyable_v<Record>);
     assert(values.empty() || rank < values.size());
@@ -137,7 +135,7 @@ void radix_select(std::span<Record> values, std::size_t rank, Key key) {
             for (const auto& v : values)
                 variation |= key(v) ^ first_key;
             if (!variation) return;
-            shift = static_cast<int>((std::bit_width(variation) - 1) / 8 * 8) + 8;
+            shift = static_cast<int>((detail::bit_width(variation) - 1) / 8 * 8) + 8;
             continue; // The loop decrement advances to the highest varying byte.
         }
         // Order the range as digit < bucket, == bucket, > bucket.
@@ -154,8 +152,8 @@ void radix_select(std::span<Record> values, std::size_t rank, Key key) {
 // The public boundary has already checked k <= size. Keep the measured tiny-heap
 // strategy here, beside selection + prefix-sort composition, rather than in APIs.
 template<class Record, class Key>
-    requires encoded_projection<Record, Key>
-void partial_sort_projected(std::span<Record> values, std::size_t k, Key& key) {
+void partial_sort_projected(span<Record> values, std::size_t k, Key& key) {
+    static_assert(encoded_projection<Record, Key>);
     if (!k) return;
     auto prefix = values.first(k);
     // A bounded heap avoids radix histogram/partition passes for small prefixes.
@@ -171,8 +169,8 @@ void partial_sort_projected(std::span<Record> values, std::size_t k, Key& key) {
 namespace radixkit::detail {
 // Moves the k largest records to the front, in unspecified order.
 template<class Record, class Key>
-    requires encoded_projection<Record, Key>
-void top_k_projected(std::span<Record> values, std::size_t k, Key& key) {
+void top_k_projected(span<Record> values, std::size_t k, Key& key) {
+    static_assert(encoded_projection<Record, Key>);
     if (k <= values.size() / heap_selection_ratio &&
         select_heap_end(values.begin(), values.end(), k,
                         [&](const Record& a, const Record& b) { return key(a) > key(b); }))

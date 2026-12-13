@@ -1,10 +1,10 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/radixkit-banner-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="assets/radixkit-banner-light.svg">
-  <img alt="RadixKit: radix sorting and selection for C++20" src="assets/radixkit-banner-light.svg">
+  <img alt="RadixKit: radix sorting and selection for C++17" src="assets/radixkit-banner-light.svg">
 </picture>
 
-**Fast radix sorting and selection for C++20.** A drop-in, header-only
+**Fast radix sorting and selection for C++17.** A drop-in, header-only
 alternative to `std::sort`, `std::stable_sort`, `std::nth_element` and
 `std::partial_sort` for numeric keys and key/value records.
 
@@ -85,7 +85,7 @@ temporary memory. Results, Apple M1 numbers and how to reproduce them are in
 
 ## Install
 
-RadixKit is header-only with no dependencies and needs a C++20 compiler.
+RadixKit is header-only with no dependencies and needs a C++17 compiler.
 Copy [`include/radixkit`](include/radixkit) into your project and include it:
 
 ```cpp

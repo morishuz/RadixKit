@@ -4,7 +4,7 @@
 #include <radixkit/radixkit.hpp>   // or the single header "radixkit.hpp"
 ```
 
-Everything is in namespace `radixkit`. Requires C++20.
+Everything is in namespace `radixkit`. Requires C++17; C++20 is not needed.
 
 ## Functions
 
@@ -23,7 +23,7 @@ radixkit::sort_by_key(r, key, [order]);
 radixkit::partial_sort_by_key(r, k, key, [order]);
 ```
 
-- `r` is any mutable contiguous range: `std::vector`, `std::array`, a C array or `std::span`.
+- `r` is any mutable contiguous range: `std::vector`, `std::array`, a C array or (in C++20) `std::span`.
 - `order` is `sort_order::ascending` (default) or `sort_order::descending`.
   `top_k` always selects the largest keys.
 - Results are written in place.

@@ -28,7 +28,7 @@ def amalgamate():
         if path in seen:
             return
         seen.add(path)
-        lines = []
+        lines, depth = [], 0
         for line in path.read_text().splitlines():
             if line.startswith('// SPDX-License-Identifier') or line.startswith('// Copyright'):
                 continue
@@ -37,7 +37,13 @@ def amalgamate():
             if m := local.fullmatch(line.strip()):
                 visit(path.parent / m.group(1))
                 continue
-            if m := system.fullmatch(line.strip()):
+            # Only unconditional system includes are hoisted; ones inside
+            # #if blocks (intrinsics, <bit>, <version>) stay where they are.
+            if re.match(r'#\s*if', line.strip()):
+                depth += 1
+            elif re.match(r'#\s*endif', line.strip()):
+                depth -= 1
+            elif depth == 0 and (m := system.fullmatch(line.strip())):
                 if m.group(1) not in system_includes:
                     system_includes.append(m.group(1))
                 continue
@@ -60,16 +66,23 @@ def check(header):
         for name in ('radixkit.hpp', 'sort.hpp', 'selection.hpp', 'types.hpp'):
             (target / name).write_text('#include "../radixkit_single.hpp"\n')
         (Path(directory) / 'radixkit_single.hpp').write_text(header)
-        sources = [str(p) for p in sorted((root / 'tests').glob('*.cpp'))]
+        cxx17_test = root / 'tests/cxx17_test.cpp'
+        sources = [str(p) for p in sorted((root / 'tests').glob('*.cpp')) if p != cxx17_test]
         sources += [str(root / 'tests/fuzz/fuzz_operations.cpp')]
         binary = Path(directory) / 'tests'
         compiler = shlex.split(os.environ.get('CXX', 'c++'))
-        flags = ['-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-psabi',
-                 f'-I{directory}']
-        subprocess.run(compiler + flags + sources + ['-o', str(binary)], check=True)
-        subprocess.run([str(binary)], check=True)
-        subprocess.run(compiler + flags + ['-fsyntax-only', str(root / 'examples/basic.cpp')],
+        common = ['-O1', '-Wall', '-Wextra', '-Werror', '-Wno-psabi', f'-I{directory}']
+        # The test suites use C++20; the library itself, its C++17 test and the
+        # example must build as C++17.
+        subprocess.run(compiler + ['-std=c++20'] + common + sources + ['-o', str(binary)],
                        check=True)
+        subprocess.run([str(binary)], check=True)
+        binary17 = Path(directory) / 'cxx17_test'
+        subprocess.run(compiler + ['-std=c++17'] + common + [str(cxx17_test), '-o', str(binary17)],
+                       check=True)
+        subprocess.run([str(binary17)], check=True)
+        subprocess.run(compiler + ['-std=c++17'] + common +
+                       ['-fsyntax-only', str(root / 'examples/basic.cpp')], check=True)
     print('Single header passed every test suite')
 
 

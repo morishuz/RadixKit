@@ -15,8 +15,8 @@ inline void check_position(std::size_t position, std::size_t size) {
 // nth is a zero-based rank in the requested order (ascending by default).
 // nth == size is a no-op, like std::nth_element(end). Throws std::out_of_range
 // when nth > size.
-template<detail::record_range R, class Key>
-    requires detail::key_projection<detail::range_record_t<R>, Key>
+template<class R, class Key,
+         std::enable_if_t<detail::key_projection<detail::range_record_t<R>, Key>, int> = 0>
 void nth_element_by_key(R&& values, std::size_t nth, Key key,
                         sort_order order = sort_order::ascending) {
     using Record = detail::range_record_t<R>;
@@ -31,8 +31,8 @@ void nth_element_by_key(R&& values, std::size_t nth, Key key,
 
 // Moves the k largest keys to the front, in unspecified order. Use
 // partial_sort or nth_element with sort_order::descending for a ranked view.
-template<detail::record_range R, class Key>
-    requires detail::key_projection<detail::range_record_t<R>, Key>
+template<class R, class Key,
+         std::enable_if_t<detail::key_projection<detail::range_record_t<R>, Key>, int> = 0>
 void top_k_by_key(R&& values, std::size_t k, Key key) {
     using Record = detail::range_record_t<R>;
     const auto span = detail::as_span(values);
@@ -44,8 +44,8 @@ void top_k_by_key(R&& values, std::size_t k, Key key) {
 }
 
 // Sorts the first k records of the requested order into the front.
-template<detail::record_range R, class Key>
-    requires detail::key_projection<detail::range_record_t<R>, Key>
+template<class R, class Key,
+         std::enable_if_t<detail::key_projection<detail::range_record_t<R>, Key>, int> = 0>
 void partial_sort_by_key(R&& values, std::size_t k, Key key,
                          sort_order order = sort_order::ascending) {
     using Record = detail::range_record_t<R>;
@@ -61,8 +61,9 @@ namespace detail {
 // descending order; ranks inside the NaN block need no further work. Small
 // counts take the heap path instead: three passes of rewriting would cost
 // more than the heap itself.
-template<floating_key T, class F>
-void select_float_image(std::span<T> values, sort_order order, F&& f) {
+template<class T, class F>
+void select_float_image(span<T> values, sort_order order, F&& f) {
+    static_assert(floating_key<T>);
     const auto n = values.size();
     with_float_image<false>(values, order, [&](auto image) {
         const auto nans = n - image.size();
@@ -71,9 +72,9 @@ void select_float_image(std::span<T> values, sort_order order, F&& f) {
 }
 } // namespace detail
 
-template<detail::keyed_range R>
+template<class R, std::enable_if_t<detail::keyed_range<R>, int> = 0>
 void nth_element(R&& values, std::size_t nth, sort_order order = sort_order::ascending) {
-    using T = std::ranges::range_value_t<R>;
+    using T = detail::range_record_t<R>;
     const auto span = detail::as_span(values);
     if constexpr (detail::floating_key<T>) {
         detail::check_position(nth, span.size());
@@ -88,9 +89,9 @@ void nth_element(R&& values, std::size_t nth, sort_order order = sort_order::asc
         radixkit::nth_element_by_key(values, nth, detail::default_key{}, order);
     }
 }
-template<detail::keyed_range R>
+template<class R, std::enable_if_t<detail::keyed_range<R>, int> = 0>
 void partial_sort(R&& values, std::size_t k, sort_order order = sort_order::ascending) {
-    using T = std::ranges::range_value_t<R>;
+    using T = detail::range_record_t<R>;
     const auto span = detail::as_span(values);
     if constexpr (detail::floating_key<T>) {
         if (k <= span.size() / detail::heap_selection_ratio)
@@ -105,9 +106,9 @@ void partial_sort(R&& values, std::size_t k, sort_order order = sort_order::asce
         radixkit::partial_sort_by_key(values, k, detail::default_key{}, order);
     }
 }
-template<detail::keyed_range R>
+template<class R, std::enable_if_t<detail::keyed_range<R>, int> = 0>
 void top_k(R&& values, std::size_t k) {
-    using T = std::ranges::range_value_t<R>;
+    using T = detail::range_record_t<R>;
     const auto span = detail::as_span(values);
     if constexpr (detail::floating_key<T>) {
         // The k largest are the k first in descending order, where NaNs lead.
