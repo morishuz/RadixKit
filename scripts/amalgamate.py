@@ -25,7 +25,9 @@ def amalgamate():
 
     def visit(path):
         path = path.resolve()
-        if path in seen:
+        # .inl fragments are instantiated once per instruction set, so they
+        # are inlined at every include; headers only at their first.
+        if path in seen and path.suffix != '.inl':
             return
         seen.add(path)
         lines, depth = [], 0
@@ -35,7 +37,9 @@ def amalgamate():
             if line.strip() == '#pragma once':
                 continue
             if m := local.fullmatch(line.strip()):
-                visit(path.parent / m.group(1))
+                fragment = visit(path.parent / m.group(1))
+                if fragment:
+                    lines.append(fragment)
                 continue
             # Only unconditional system includes are hoisted; ones inside
             # #if blocks (intrinsics, <bit>, <version>) stay where they are.
@@ -49,6 +53,8 @@ def amalgamate():
                 continue
             lines.append(line)
         relative = path.relative_to(include).as_posix()
+        if path.suffix == '.inl':
+            return '\n'.join(lines).strip('\n') + '\n'
         body.append(f'// ---- {relative} ----\n' + '\n'.join(lines).strip('\n') + '\n')
 
     visit(include / 'radixkit/radixkit.hpp')

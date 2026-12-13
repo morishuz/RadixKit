@@ -48,9 +48,12 @@ void sort_projected(span<Record> values, Key&& key) {
     using KeyType = remove_cvref_t<decltype(key(std::declval<const Record&>()))>;
     if constexpr (unsigned_key<Record> && std::is_same_v<remove_cvref_t<Key>, default_key>) {
         if constexpr (std::is_same_v<Record, std::uint32_t>) {
-            if (!presorted_shortcut<false>(values, key)) scatter_radix_sort(values);
+            if (!presorted_shortcut<false>(values, key) && !vector_sort(values))
+                scatter_radix_sort(values);
         } else {
-            adaptive_sort(values, identity_key{});
+            adaptive_frontend(values, identity_key{}, [](span<Record> part) {
+                if (!vector_sort(part)) sort_kernel(part, identity_key{});
+            });
         }
     } else {
         // The 64-bit adaptive front end has its own order checks.

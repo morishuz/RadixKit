@@ -88,6 +88,14 @@ Without a policy, RadixKit picks a strategy itself, which suits most data.
 bits: much faster on such data, slightly slower on random data.
 `sort_policy::radix` skips the shortcuts and always runs the radix kernel.
 
+## SIMD kernels
+
+On x86-64, plain keys are sorted with a vectorized quicksort when the CPU has
+AVX-512 (32- and 64-bit keys) or AVX2 (32-bit keys). The kernel is chosen at run
+time, so no `-march` flag is needed and the same binary runs on older CPUs.
+Records, `sort_policy::radix` and other CPUs use radix sorting. Define
+`RADIXKIT_DISABLE_SIMD` before including RadixKit to use only the radix kernels.
+
 ## Version
 
 `RADIXKIT_VERSION_MAJOR`, `RADIXKIT_VERSION_MINOR` and `RADIXKIT_VERSION_PATCH`

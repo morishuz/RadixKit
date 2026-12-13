@@ -31,6 +31,28 @@ digit) split followed by LSD passes per bucket. Samples only choose a strategy;
 correctness never depends on them. `sort_policy::adaptive` enables a similar
 front end for plain integers.
 
+## SIMD quicksort for plain keys
+
+Plain keys (integers and floats, mapped to unsigned images like every other
+key) skip the radix core on x86-64 with AVX-512, or with AVX2 for 32-bit keys,
+after the same order and shortcut checks. Equal plain keys are
+indistinguishable, so the unstable quicksort also serves `stable_sort`.
+
+- **Partition:** a pivot is the median of 16 (or, above 64K keys, 64) sampled
+  keys. Each vector is compared with the pivot and its two halves are stored to
+  the left and right ends with compress (AVX-512) or a table-driven permute
+  (AVX2). The first and last few vectors are held in registers so every store
+  can be a full unmasked vector; they are placed at the end. If no key is below
+  the pivot, keys equal to it are split off instead, so duplicates terminate.
+- **Base case:** up to 256 keys are sorted in registers by a sorting network on
+  columns (no shuffles), bitonic merges for the rest, and a transpose.
+- **Fallback:** after 2·log2(n) unbalanced levels, `std::sort` finishes, so the
+  worst case stays O(n log n).
+- **Dispatch:** each instruction set's copy of `detail/simd_sort.inl` is
+  compiled with a per-function target attribute (`#pragma GCC target` / `clang
+  attribute`; MSVC needs none) and selected once by CPUID and XGETBV.
+  `RADIXKIT_DISABLE_SIMD` removes it.
+
 `stable_sort` uses the order check (reversing only strictly descending input)
 and the LSD core, but none of the other shortcuts, because they reorder ties.
 Inputs under 128 elements use `std::sort` or `std::stable_sort`.
@@ -55,6 +77,8 @@ end use a small heap kept inside the input. Neither allocates.
 | `detail/lsd.hpp` | The LSD radix core |
 | `detail/adaptive.hpp` | Sampling front ends and shortcuts |
 | `detail/dispatch.hpp` | Routing by key type, order and stability |
+| `detail/simd_sort.hpp` | CPU detection and AVX-512/AVX2 vector operations |
+| `detail/simd_sort.inl` | Vectorized quicksort, included once per instruction set |
 | `detail/select.hpp` | Radix select, heap select and partial sort |
 
 Headers under `detail/` are internal and may change in any release.

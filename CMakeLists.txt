@@ -18,6 +18,7 @@ option(RADIXKIT_BUILD_BENCHMARKS "Build benchmark runners and bundled baselines"
 option(RADIXKIT_BUILD_STRESS_TESTS "Build sustained differential sorting tests" OFF)
 option(RADIXKIT_BUILD_FUZZERS "Build the libFuzzer differential target (Clang only)" OFF)
 option(RADIXKIT_NATIVE_BENCHMARKS "Tune every benchmark competitor for this CPU" OFF)
+option(RADIXKIT_BENCH_VQSORT "Download Google Highway and add vqsort to the sort benchmark" OFF)
 
 add_library(radixkit INTERFACE)
 add_library(radixkit::radixkit ALIAS radixkit)
@@ -64,12 +65,12 @@ if(RADIXKIT_BUILD_TESTS)
   enable_testing()
   # One binary holds every suite; ctest runs each suite as its own test.
   set(radixkit_suites api sort sort64 sort64_adaptive adaptive_policy key_types selection top_k
-      fuzz_smoke shortcuts)
+      fuzz_smoke shortcuts simd)
   radixkit_executable(radixkit_tests tests/main.cpp)
   target_sources(radixkit_tests PRIVATE
     tests/api_test.cpp tests/sort_test.cpp tests/sort64_test.cpp tests/sort64_adaptive_test.cpp
     tests/adaptive_policy_test.cpp tests/key_types_test.cpp tests/selection_test.cpp
-    tests/topk_test.cpp tests/shortcut_test.cpp tests/fuzz_smoke_test.cpp tests/fuzz/fuzz_operations.cpp)
+    tests/topk_test.cpp tests/shortcut_test.cpp tests/simd_test.cpp tests/fuzz_smoke_test.cpp tests/fuzz/fuzz_operations.cpp)
   foreach(suite IN LISTS radixkit_suites)
     add_test(NAME radixkit_${suite} COMMAND radixkit_tests ${suite})
   endforeach()
@@ -103,6 +104,25 @@ if(RADIXKIT_BUILD_BENCHMARKS)
   radixkit_executable(radixkit_sort_bench bench/sort_benchmark.cpp)
   radixkit_executable(radixkit_selection_bench bench/selection_benchmark.cpp)
   target_include_directories(radixkit_sort_bench SYSTEM PRIVATE third_party/ska_sort)
+  if(RADIXKIT_BENCH_VQSORT)
+    # vqsort (Highway's vectorized quicksort) dispatches to the best SIMD
+    # target at run time, like RadixKit, so it needs no -march flags either.
+    include(FetchContent)
+    set(HWY_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+    set(HWY_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(HWY_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    set(HWY_ENABLE_CONTRIB ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(highway
+      GIT_REPOSITORY https://github.com/google/highway.git
+      GIT_TAG 1.3.0
+      GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(highway)
+    target_link_libraries(radixkit_sort_bench PRIVATE hwy hwy_contrib)
+    # Treat Highway's headers as system headers so our warning flags skip them.
+    get_target_property(radixkit_hwy_includes hwy INTERFACE_INCLUDE_DIRECTORIES)
+    target_include_directories(radixkit_sort_bench SYSTEM PRIVATE ${radixkit_hwy_includes})
+    target_compile_definitions(radixkit_sort_bench PRIVATE RADIXKIT_BENCH_HAVE_VQSORT=1)
+  endif()
   if(RADIXKIT_NATIVE_BENCHMARKS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(radixkit_sort_bench PRIVATE -march=native)
     target_compile_options(radixkit_selection_bench PRIVATE -march=native)
