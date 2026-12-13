@@ -67,20 +67,21 @@ Sorting 1 million uniformly random elements, single-threaded, on x86-64
 (Intel Sapphire Rapids, GCC 13, `-O3 -march=native`). Nanoseconds per element,
 lower is better.
 
-| Data | `std::sort` | pdqsort | ska_sort | **RadixKit** |
-|---|---:|---:|---:|---:|
-| 32-bit keys | 75.5 | 27.8 | 20.2 | **9.1** |
-| 64-bit keys | 77.7 | 29.2 | 21.9 | **21.7** |
-| `float` keys | 109.7 | 98.6 | 24.4 | **8.2** |
-| 32-bit key + 64-bit payload | 80.2 | 76.8 | 23.9 | **13.9** |
-| 64-bit key + 64-bit payload | 81.3 | 78.5 | **21.4** | 25.8 |
+| Data | `std::sort` | pdqsort | ska_sort | vqsort¹ | **RadixKit** |
+|---|---:|---:|---:|---:|---:|
+| 32-bit keys | 55.3 | 24.7 | 19.3 | **3.5** | 4.5 |
+| 64-bit keys | 56.5 | 21.7 | 15.5 | **5.6** | 7.2 |
+| `float` keys | 98.2 | 65.6 | 18.1 | **3.9** | 5.0 |
+| 32-bit key + 64-bit payload | 57.1 | 56.9 | 18.1 | – | **10.5** |
+| 64-bit key + 64-bit payload | 56.4 | 57.5 | 17.8 | – | **15.0** |
 
-RadixKit is 1.7–3x faster than ska_sort and pdqsort on 32-bit keys, floats and
-32-bit records, on par for 64-bit keys, and about 1.2x slower than ska_sort on
-64-bit records. Already sorted or reversed input takes under 2 ns per element.
-SIMD sorts such as Highway's vqsort are faster still on plain keys, but
-need AVX2/AVX-512 or NEON and do not sort records. Radix sorting uses O(n)
-temporary memory. Results, Apple M1 numbers and how to reproduce them are in
+¹ Google Highway's SIMD quicksort; it sorts plain keys only.
+
+On x86-64 with AVX2 or AVX-512, plain keys use an in-place vectorized quicksort
+chosen at run time (no compiler flags needed), within about 1.25–1.6x of vqsort.
+Records, and plain keys on other CPUs, use radix sorting with O(n) temporary
+memory. Already sorted or reversed input takes under 2 ns per element, far less
+than the SIMD sorts. Results, Apple M1 numbers and how to reproduce them are in
 [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Install

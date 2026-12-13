@@ -17,6 +17,9 @@
 #include <type_traits>
 #include <vector>
 #include <ska_sort.hpp>
+#if defined(RADIXKIT_BENCH_HAVE_VQSORT)
+#include <hwy/contrib/sort/vqsort.h>
+#endif
 
 template<class T>
 auto key(const T& row) {
@@ -31,8 +34,15 @@ void run(const char* type, std::size_t n, int repeats, std::uint64_t seed) {
     std::mt19937_64 rng(seed);
     const char* distributions[] = {"uniform",   "uniform16",  "zeros99", "equal",
                                    "ascending", "descending", "sparse8", "nearly_sorted"};
-    const char* methods[] = {"std_sort", "ska_sort", "ska_sort_copy", "radixkit", "adaptive"};
-    const unsigned method_count = std::is_integral_v<T> ? 5 : 4;
+    // vqsort (optional) sorts plain keys only, so it joins the integer runs.
+    const char* methods[] = {"std_sort", "ska_sort", "ska_sort_copy",
+                             "radixkit", "adaptive", "vqsort"};
+#if defined(RADIXKIT_BENCH_HAVE_VQSORT)
+    constexpr unsigned integer_methods = 6;
+#else
+    constexpr unsigned integer_methods = 5;
+#endif
+    const unsigned method_count = std::is_integral_v<T> ? integer_methods : 4;
     auto extract = [](const T& row) { return key(row); };
     auto less = [&](const T& a, const T& b) { return key(a) < key(b); };
     for (unsigned distribution = 0; distribution < 8; ++distribution) {
@@ -86,6 +96,10 @@ void run(const char* type, std::size_t n, int repeats, std::uint64_t seed) {
                 if (method == 3) radixkit::sort(values);
                 if constexpr (std::is_integral_v<T>)
                     if (method == 4) radixkit::sort(values, radixkit::sort_policy::adaptive);
+#if defined(RADIXKIT_BENCH_HAVE_VQSORT)
+                if constexpr (std::is_integral_v<T>)
+                    if (method == 5) hwy::VQSort(values.data(), n, hwy::SortAscending());
+#endif
                 const auto stop = std::chrono::steady_clock::now();
                 // Validate sorted keys and the entire permutation outside timing.
                 for (std::size_t i = 0; i < n; ++i)

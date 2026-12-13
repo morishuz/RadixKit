@@ -2,6 +2,7 @@
 // Copyright (c) 2026 RadixKit contributors
 #pragma once
 #include "lsd.hpp"
+#include "simd_sort.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -381,8 +382,18 @@ void adaptive_sort(std::span<Record> values, Key key) {
 
 // Preserve the published defaults as the fallback, including uint64 dictionary
 // handling. These never call the optional policy recursively.
+// Plain unsigned keys use the vectorized quicksort where it is faster than
+// radix sorting: 32-bit keys on AVX2 and AVX-512, 64-bit keys on AVX-512.
+template<class T>
+bool vector_sort(std::span<T> values) {
+    if constexpr (sizeof(T) == 8)
+        if (simd_level() != simd_isa::avx512) return false;
+    return simd_sort(values.data(), values.size());
+}
+
 template<class T>
 void key_fallback_sort(std::span<T> values) {
+    if (vector_sort(values)) return;
     if constexpr (sizeof(T) == 4)
         scatter_radix_sort(values);
     else

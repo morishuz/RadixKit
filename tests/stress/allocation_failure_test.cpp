@@ -173,6 +173,9 @@ void selection_allocations() {
     }
 }
 int main() {
+    // The vectorized quicksort never allocates; this test covers the radix
+    // kernels' allocation paths, so keep them in use on SIMD-capable CPUs.
+    radixkit::detail::simd_level_cap = radixkit::detail::simd_isa::none;
     try {
         selection_allocations<std::uint32_t>();
         selection_allocations<std::uint64_t>();

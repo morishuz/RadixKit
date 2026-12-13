@@ -25,24 +25,36 @@ def amalgamate():
 
     def visit(path):
         path = path.resolve()
-        if path in seen:
+        # .inl fragments are instantiated once per instruction set, so they
+        # are inlined at every include; headers only at their first.
+        if path in seen and path.suffix != '.inl':
             return
         seen.add(path)
         lines = []
+        depth = 0  # preprocessor conditional nesting
         for line in path.read_text().splitlines():
+            directive = line.strip()
+            if re.match(r'#\s*if', directive):
+                depth += 1
+            elif re.match(r'#\s*endif', directive):
+                depth -= 1
             if line.startswith('// SPDX-License-Identifier') or line.startswith('// Copyright'):
                 continue
             if line.strip() == '#pragma once':
                 continue
             if m := local.fullmatch(line.strip()):
-                visit(path.parent / m.group(1))
+                fragment = visit(path.parent / m.group(1))
+                if fragment:
+                    lines.append(fragment)
                 continue
-            if m := system.fullmatch(line.strip()):
+            if (m := system.fullmatch(line.strip())) and depth == 0:
                 if m.group(1) not in system_includes:
                     system_includes.append(m.group(1))
                 continue
             lines.append(line)
         relative = path.relative_to(include).as_posix()
+        if path.suffix == '.inl':
+            return '\n'.join(lines).strip('\n') + '\n'
         body.append(f'// ---- {relative} ----\n' + '\n'.join(lines).strip('\n') + '\n')
 
     visit(include / 'radixkit/radixkit.hpp')

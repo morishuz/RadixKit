@@ -13,6 +13,12 @@ Breaking changes:
 
 Improvements:
 
+- Plain keys (integers and floats, any order, `sort` and `stable_sort`) use a
+  vectorized quicksort on x86-64 with AVX-512 (32- and 64-bit keys) or AVX2
+  (32-bit keys), selected at run time without compiler flags: 1.4–3.5x faster
+  on random 1M–10M keys, within about 1.25–1.6x of Highway's vqsort. Define
+  `RADIXKIT_DISABLE_SIMD` to use only the radix kernels.
+- The sort benchmark can compare with vqsort (`-DRADIXKIT_BENCH_VQSORT=ON`).
 - README rewritten as a short overview. Documentation is now `docs/API.md`,
   `docs/PERFORMANCE.md` (with new x86-64 results), `docs/DESIGN.md` and
   `CONTRIBUTING.md`, which replace `BENCHMARKING.md`, `ARCHITECTURE.md`,
