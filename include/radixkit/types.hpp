@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #define RADIXKIT_VERSION_MAJOR 0
-#define RADIXKIT_VERSION_MINOR 2
+#define RADIXKIT_VERSION_MINOR 3
 #define RADIXKIT_VERSION_PATCH 0
 #define RADIXKIT_VERSION                                                                           \
     (RADIXKIT_VERSION_MAJOR * 10000 + RADIXKIT_VERSION_MINOR * 100 + RADIXKIT_VERSION_PATCH)

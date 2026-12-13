@@ -107,7 +107,7 @@ add it to your project and include it:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(radixkit GIT_REPOSITORY https://github.com/morishuz/RadixKit.git GIT_TAG v0.2.0)
+FetchContent_Declare(radixkit GIT_REPOSITORY https://github.com/morishuz/RadixKit.git GIT_TAG v0.3.0)
 FetchContent_MakeAvailable(radixkit)
 target_link_libraries(your_target PRIVATE radixkit::radixkit)
 ```
