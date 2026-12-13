@@ -87,20 +87,19 @@ than the SIMD sorts. Results, Apple M1 numbers and how to reproduce them are in
 ## Install
 
 RadixKit is header-only with no dependencies and needs a C++17 compiler.
-Copy [`include/radixkit`](include/radixkit) into your project and include it:
+Download [`radixkit.hpp`](https://github.com/morishuz/RadixKit/releases/latest/download/radixkit.hpp)
+from the [latest release](https://github.com/morishuz/RadixKit/releases/latest),
+add it to your project and include it:
 
 ```cpp
-#include <radixkit/radixkit.hpp>
+#include "radixkit.hpp"
 ```
 
-Each [release](https://github.com/morishuz/RadixKit/releases) also ships the
-library as one file, `radixkit.hpp`.
-
-**Optional: CMake.** Fetch it and link the `radixkit::radixkit` target:
+**Optional: CMake.** Fetch a release and link the `radixkit::radixkit` target:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(radixkit GIT_REPOSITORY https://github.com/morishuz/RadixKit.git GIT_TAG main)
+FetchContent_Declare(radixkit GIT_REPOSITORY https://github.com/morishuz/RadixKit.git GIT_TAG v0.2.0)
 FetchContent_MakeAvailable(radixkit)
 target_link_libraries(your_target PRIVATE radixkit::radixkit)
 ```
